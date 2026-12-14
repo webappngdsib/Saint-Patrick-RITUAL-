@@ -4,12 +4,12 @@
   const VAULT_KEY = "saint-patrick-grand-secretary-v1";
   const KDF_ITERATIONS = 240000;
   const ASSETS = {
-    leftEmblem: "./assets/certificate-cross.png",
-    rightEmblem: "./assets/certificate-emblem.png",
-    watermark: "./assets/certificate-watermark.png",
-    seal: "./assets/order-crest.png",
-    leftSignature: "./assets/grand-commander-signature.png",
-    rightSignature: "./assets/grand-recorder-signature.png",
+    leftEmblem: "./assets/certificate-cross.svg",
+    rightEmblem: "./assets/certificate-emblem.svg",
+    watermark: "./assets/certificate-watermark.svg",
+    seal: "./assets/order-crest.svg",
+    leftSignature: "./assets/grand-commander-signature.svg",
+    rightSignature: "./assets/grand-recorder-signature.svg",
   };
   const defaults = {
     heading: "The Grand Lodge of the Masonic Order of Saint Patrick",
@@ -148,6 +148,7 @@
         const record = JSON.parse(saved);
         const opened = await openState(record, passphrase);
         enterApp(opened.state, opened.key, record);
+        vaultPass.value = "";
       } else {
         if (passphrase.length < 10) throw new Error("Choose a passphrase with at least 10 characters.");
         if (passphrase !== vaultConfirm.value) throw new Error("The passphrases do not match.");
@@ -158,6 +159,8 @@
         vaultRecord = { salt };
         await sealState(state, key, salt);
         enterApp(state, key, vaultRecord);
+        vaultPass.value = "";
+        vaultConfirm.value = "";
         showToast("Encrypted register created on this device.");
       }
     } catch (error) {
