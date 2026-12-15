@@ -276,7 +276,7 @@
     } else {
       memberForm.elements.registry.value = nextRegistryNumber();
       // Prefilled for new members; each value can still be changed before saving.
-      memberForm.elements.grandLodge.value = "NGLG";
+      memberForm.elements.grandLodge.value = "National Grand Lodge of Greece";
       memberForm.elements.country.value = "GREECE";
       fillLodgeSelect("ATHENIAN SHAMROCK LODGE");
       memberForm.elements.initiationDate.value = "2026-12-19";
@@ -544,7 +544,8 @@
     const mapping = [["#grand-lodge-options", "grandLodge"], ["#country-options", "country"]];
     for (const [selector, key] of mapping) {
       const list = $(selector);
-      list.replaceChildren(...distinctValues(key).map((value) => new Option(value, value)));
+      // Albania is no longer offered as a suggestion.
+      list.replaceChildren(...distinctValues(key).filter((value) => !/albania/i.test(value)).map((value) => new Option(value, value)));
     }
   }
 
