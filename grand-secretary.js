@@ -274,7 +274,11 @@
       $("#member-dialog-title").textContent = "Edit member";
     } else {
       memberForm.elements.registry.value = nextRegistryNumber();
-      memberForm.elements.initiationDate.value = new Date().toISOString().slice(0, 10);
+      // Prefilled for new members; each value can still be changed before saving.
+      memberForm.elements.grandLodge.value = "NGLG";
+      memberForm.elements.country.value = "GREECE";
+      memberForm.elements.lodge.value = "ATHENIAN SHAMROCK LODGE";
+      memberForm.elements.initiationDate.value = "2026-12-19";
       $("#member-dialog-title").textContent = "New member";
     }
   }
