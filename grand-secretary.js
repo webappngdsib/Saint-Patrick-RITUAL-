@@ -115,6 +115,7 @@
     $("#restore-backup-button").hidden = false;
     $("#reset-register-button").hidden = !existing;
     $("#reset-panel").hidden = true;
+    vaultForm.hidden = false;
     vaultPass.value = "";
     vaultConfirm.value = "";
     vaultError.hidden = true;
@@ -145,6 +146,12 @@
     vaultError.hidden = true;
     const passphrase = vaultPass.value;
     const saved = localStorage.getItem(VAULT_KEY);
+    // DELETE typed in the passphrase box opens the red "start a new register" box.
+    if (saved && passphrase.trim().toUpperCase() === "DELETE") {
+      vaultPass.value = "";
+      openResetPanel("DELETE");
+      return;
+    }
     try {
       if (saved) {
         const record = JSON.parse(saved);
@@ -197,22 +204,27 @@
   const resetError = $("#reset-error");
   const closeResetPanel = () => {
     resetPanel.hidden = true;
+    vaultForm.hidden = false;
     resetInput.value = "";
     resetError.hidden = true;
     $("#reset-register-button").hidden = !localStorage.getItem(VAULT_KEY);
   };
-  $("#reset-register-button").addEventListener("click", () => {
+  // While the red box is open, the passphrase box is hidden, so DELETE can only go in one place.
+  function openResetPanel(prefill = "") {
     resetPanel.hidden = false;
+    vaultForm.hidden = true;
+    vaultError.hidden = true;
     $("#reset-register-button").hidden = true;
     resetError.hidden = true;
-    resetInput.value = "";
+    resetInput.value = prefill;
     resetInput.focus();
-  });
+  }
+  $("#reset-register-button").addEventListener("click", () => openResetPanel());
   $("#reset-cancel").addEventListener("click", closeResetPanel);
   resetPanel.addEventListener("submit", (event) => {
     event.preventDefault();
-    if (resetInput.value.trim() !== "DELETE") {
-      resetError.textContent = "Type DELETE in capital letters to confirm. Nothing was deleted.";
+    if (resetInput.value.trim().toUpperCase() !== "DELETE") {
+      resetError.textContent = "Type DELETE in this box to confirm. Nothing was deleted.";
       resetError.hidden = false;
       resetInput.focus();
       return;
