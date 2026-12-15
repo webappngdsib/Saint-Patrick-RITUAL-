@@ -127,10 +127,25 @@
     vaultPass.focus();
   }
 
+  // Greece in any spelling (Ελλάδα, Ελλάς, Hellas, greece...) is saved as GREECE.
+  const GREECE_NAMES = new Set(["greece", "ελλαδα", "ελλας", "hellas", "hellenic republic", "ελληνικη δημοκρατια"]);
+  const normaliseCountry = (value) => {
+    const text = String(value || "").trim();
+    const key = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ");
+    return GREECE_NAMES.has(key) ? "GREECE" : text;
+  };
+
   function enterApp(state, key, record) {
     db = { ...emptyState(), ...state, settings: { ...structuredClone(defaults), ...(state.settings || {}), images: { ...((state.settings || {}).images || {}) } } };
     vaultKey = key;
     vaultRecord = record;
+    // Members saved earlier with Ελλάδα or another spelling of Greece are corrected once.
+    let corrected = false;
+    for (const member of db.members || []) {
+      const country = normaliseCountry(member.country);
+      if (member.country && country !== member.country) { member.country = country; corrected = true; }
+    }
+    if (corrected) saveState();
     screen.hidden = true;
     appScreen.hidden = false;
     $("#backup-button").hidden = false;
@@ -337,6 +352,7 @@
     event.preventDefault();
     const formData = Object.fromEntries(new FormData(memberForm).entries());
     if (formData.lodge === OTHER_LODGE) formData.lodge = (formData.lodgeOther || "").trim();
+    formData.country = normaliseCountry(formData.country);
     delete formData.lodgeOther;
     if (!formData.lodge) return;
     const existingIndex = db.members.findIndex((member) => member.id === formData.id);
@@ -421,7 +437,11 @@
   }
 
   function readImport() {
-    const rows = parseRows(importText.value.replace(/^﻿/, ""));
+    // A message from the member form has some lines of text before the column names.
+    let text = importText.value.replace(/^\uFEFF/, "");
+    const header = text.search(/^"?first\s*name"?[\t,;]/im);
+    if (header > 0) text = text.slice(header);
+    const rows = parseRows(text);
     if (rows.length < 2) return { error: "Add a row of column names and at least one member." };
     const fields = rows[0].map((name) => IMPORT_COLUMNS[name.toLowerCase().replace(/[^a-z]/g, "")] || null);
     if (!fields.includes("firstName") || !fields.includes("lastName")) return { error: "The first row must include the columns First name and Last name." };
@@ -430,6 +450,7 @@
     for (const cells of rows.slice(1)) {
       const record = {};
       fields.forEach((field, index) => { if (field && cells[index]) record[field] = cells[index]; });
+      if (record.country) record.country = normaliseCountry(record.country);
       if (!record.firstName || !record.lastName) { skipped.push(cells.join(" ")); continue; }
       ["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"].forEach((key) => { if (record[key]) record[key] = importDate(record[key]); });
       const name = fullName(record).toLocaleLowerCase();
@@ -448,6 +469,9 @@
       ? result.error
       : `${result.members.length} member${result.members.length === 1 ? "" : "s"} ready to import${result.skipped.length ? `; ${result.skipped.length} skipped (already in the register or without a name)` : ""}.`;
   }
+
+  $("#qr-button").addEventListener("click", () => $("#qr-dialog").showModal());
+  $$("[data-close-qr]").forEach((button) => button.addEventListener("click", () => $("#qr-dialog").close()));
 
   $("#import-members-button").addEventListener("click", () => {
     $("#import-form").reset();
