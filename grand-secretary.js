@@ -114,6 +114,7 @@
     $("#vault-submit").textContent = existing ? "Open encrypted register" : "Create encrypted register";
     $("#restore-backup-button").hidden = false;
     $("#reset-register-button").hidden = !existing;
+    $("#reset-panel").hidden = true;
     vaultPass.value = "";
     vaultConfirm.value = "";
     vaultError.hidden = true;
@@ -189,13 +190,31 @@
   });
 
   // A register locked with an unknown passphrase cannot be opened. This removes it from
-  // this browser, after two confirmations, so a new register can be set up.
+  // this browser, after the Grand Secretary types DELETE, so a new register can be set up.
+  // An on-page panel is used instead of browser pop-ups, which some browsers block.
+  const resetPanel = $("#reset-panel");
+  const resetInput = $("#reset-confirm-input");
+  const resetError = $("#reset-error");
+  const closeResetPanel = () => {
+    resetPanel.hidden = true;
+    resetInput.value = "";
+    resetError.hidden = true;
+    $("#reset-register-button").hidden = !localStorage.getItem(VAULT_KEY);
+  };
   $("#reset-register-button").addEventListener("click", () => {
-    const sure = confirm("The register in this browser can only be opened with the passphrase it was created with. Starting a new register permanently deletes the members and certificate design stored in this browser. An encrypted backup file is not affected.\n\nDelete the register in this browser and start a new one?");
-    if (!sure) return;
-    const typed = prompt("To confirm, type DELETE in capital letters:");
-    if (typed !== "DELETE") {
-      if (typed !== null) alert("Nothing was deleted.");
+    resetPanel.hidden = false;
+    $("#reset-register-button").hidden = true;
+    resetError.hidden = true;
+    resetInput.value = "";
+    resetInput.focus();
+  });
+  $("#reset-cancel").addEventListener("click", closeResetPanel);
+  resetPanel.addEventListener("submit", (event) => {
+    event.preventDefault();
+    if (resetInput.value.trim() !== "DELETE") {
+      resetError.textContent = "Type DELETE in capital letters to confirm. Nothing was deleted.";
+      resetError.hidden = false;
+      resetInput.focus();
       return;
     }
     localStorage.removeItem(VAULT_KEY);
@@ -203,6 +222,7 @@
     vaultRecord = null;
     db = null;
     selected.clear();
+    closeResetPanel();
     refreshVaultScreen();
     showToast("Register removed from this browser. Create a new passphrase.");
   });
