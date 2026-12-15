@@ -150,7 +150,7 @@
         enterApp(opened.state, opened.key, record);
         vaultPass.value = "";
       } else {
-        if (passphrase.length < 10) throw new Error("Choose a passphrase with at least 10 characters.");
+        if (passphrase.length < 7) throw new Error("Choose a passphrase with at least 7 characters.");
         if (passphrase !== vaultConfirm.value) throw new Error("The passphrases do not match.");
         const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
         const key = await deriveKey(passphrase, fromB64(salt));
