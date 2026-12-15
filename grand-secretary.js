@@ -271,17 +271,60 @@
         const input = memberForm.elements.namedItem(key);
         if (input) input.value = value || "";
       }
+      fillLodgeSelect(member.lodge || "");
       $("#member-dialog-title").textContent = "Edit member";
     } else {
       memberForm.elements.registry.value = nextRegistryNumber();
       // Prefilled for new members; each value can still be changed before saving.
-      memberForm.elements.grandLodge.value = "NGLG";
+      memberForm.elements.grandLodge.value = "National Grand Lodge of Greece";
       memberForm.elements.country.value = "GREECE";
-      memberForm.elements.lodge.value = "ATHENIAN SHAMROCK LODGE";
+      fillLodgeSelect("ATHENIAN SHAMROCK LODGE");
       memberForm.elements.initiationDate.value = "2026-12-19";
       $("#member-dialog-title").textContent = "New member";
     }
   }
+
+  // Saint Patrick Lodges offered in the member form: name, year, jurisdiction.
+  const SAINT_PATRICK_LODGES = [
+    ["ATHENIAN SHAMROCK LODGE", "2027", "Greece"],
+    ["Limerick Lodge", "2026", "Kentucky"],
+    ["Downpatrick Lodge", "2025", "Kansas"],
+    ["Buru Lodge", "2024", "Pacific North-West"],
+    ["Florida Lodge T.I.", "2024", "Florida"],
+    ["Lorica Lodge T.I.", "2024", "Indiana"],
+    ["Eri Lodge T.I.", "2024", "England"],
+    ["Eolas Lodge T.I.", "2024", "Scotland"]
+  ];
+  const OTHER_LODGE = "__other__";
+  const lodgeSelect = memberForm.elements.lodge;
+  const lodgeOther = memberForm.elements.lodgeOther;
+
+  function showOtherLodge() {
+    const other = lodgeSelect.value === OTHER_LODGE;
+    $("#lodge-other-label").hidden = !other;
+    lodgeOther.required = other;
+    if (!other) lodgeOther.value = "";
+  }
+
+  // Fills the list with the Lodges above, plus any other Lodge already used in the
+  // register, and selects the given Lodge.
+  function fillLodgeSelect(current) {
+    const listed = new Set(SAINT_PATRICK_LODGES.map(([name]) => name));
+    const extra = distinctValues("lodge").filter((name) => !listed.has(name));
+    if (current && !listed.has(current) && !extra.includes(current)) extra.push(current);
+    lodgeSelect.replaceChildren(
+      new Option("Choose a Lodge", ""),
+      ...SAINT_PATRICK_LODGES.map(([name, year, place]) => new Option(`${year} · ${name} · ${place}`, name)),
+      ...extra.map((name) => new Option(name, name)),
+      new Option("Other Lodge (type the name)", OTHER_LODGE)
+    );
+    lodgeSelect.value = current || "";
+    showOtherLodge();
+  }
+  lodgeSelect.addEventListener("change", () => {
+    showOtherLodge();
+    if (lodgeSelect.value === OTHER_LODGE) lodgeOther.focus();
+  });
 
   $("#new-member-button").addEventListener("click", () => {
     clearMemberForm();
@@ -293,6 +336,9 @@
   memberForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     const formData = Object.fromEntries(new FormData(memberForm).entries());
+    if (formData.lodge === OTHER_LODGE) formData.lodge = (formData.lodgeOther || "").trim();
+    delete formData.lodgeOther;
+    if (!formData.lodge) return;
     const existingIndex = db.members.findIndex((member) => member.id === formData.id);
     const record = { ...formData, id: formData.id || crypto.randomUUID(), registry: formData.registry || nextRegistryNumber() };
     const duplicate = db.members.find((member) => member.registry === record.registry && member.id !== record.id);
@@ -495,10 +541,11 @@
   }
 
   function refreshDatalists() {
-    const mapping = [["#grand-lodge-options", "grandLodge"], ["#country-options", "country"], ["#lodge-options", "lodge"]];
+    const mapping = [["#grand-lodge-options", "grandLodge"], ["#country-options", "country"]];
     for (const [selector, key] of mapping) {
       const list = $(selector);
-      list.replaceChildren(...distinctValues(key).map((value) => new Option(value, value)));
+      // Albania is no longer offered as a suggestion.
+      list.replaceChildren(...distinctValues(key).filter((value) => !/albania/i.test(value)).map((value) => new Option(value, value)));
     }
   }
 
