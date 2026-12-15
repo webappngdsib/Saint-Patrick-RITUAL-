@@ -421,7 +421,11 @@
   }
 
   function readImport() {
-    const rows = parseRows(importText.value.replace(/^﻿/, ""));
+    // A message from the member form has some lines of text before the column names.
+    let text = importText.value.replace(/^\uFEFF/, "");
+    const header = text.search(/^"?first\s*name"?[\t,;]/im);
+    if (header > 0) text = text.slice(header);
+    const rows = parseRows(text);
     if (rows.length < 2) return { error: "Add a row of column names and at least one member." };
     const fields = rows[0].map((name) => IMPORT_COLUMNS[name.toLowerCase().replace(/[^a-z]/g, "")] || null);
     if (!fields.includes("firstName") || !fields.includes("lastName")) return { error: "The first row must include the columns First name and Last name." };
@@ -448,6 +452,9 @@
       ? result.error
       : `${result.members.length} member${result.members.length === 1 ? "" : "s"} ready to import${result.skipped.length ? `; ${result.skipped.length} skipped (already in the register or without a name)` : ""}.`;
   }
+
+  $("#qr-button").addEventListener("click", () => $("#qr-dialog").showModal());
+  $$("[data-close-qr]").forEach((button) => button.addEventListener("click", () => $("#qr-dialog").close()));
 
   $("#import-members-button").addEventListener("click", () => {
     $("#import-form").reset();

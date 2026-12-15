@@ -1,0 +1,65 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#073b2a">
+  <meta name="robots" content="noindex">
+  <title>Member details | Order of Saint Patrick</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="grand-secretary.css">
+  <script defer src="member-form.js"></script>
+</head>
+<body class="self-form-page">
+  <header class="topbar">
+    <span class="brand">
+      <img src="./assets/certificate-cross.svg" alt="">
+      <span><strong>Order of Saint Patrick</strong><small>Grand Secretary Office</small></span>
+    </span>
+  </header>
+
+  <main class="self-form-shell">
+    <section id="details-step" class="panel self-form-card" aria-labelledby="form-title">
+      <p class="eyebrow">Member record</p>
+      <h1 id="form-title">Your details</h1>
+      <p class="muted">Fill in your details for the register of the Grand Secretary. Fields marked * are required. Nothing is stored on this website: when you finish, you send the details yourself by email or WhatsApp.</p>
+      <form id="self-form" class="self-form" novalidate>
+        <div class="form-grid">
+          <label>First name *<input name="firstName" autocomplete="given-name" required maxlength="80"></label>
+          <label>Last name *<input name="lastName" autocomplete="family-name" required maxlength="80"></label>
+          <label>Grand Lodge *<input name="grandLodge" required maxlength="140" value="National Grand Lodge of Greece"></label>
+          <label>Email<input name="email" type="email" autocomplete="email" maxlength="160"></label>
+          <label>Mobile<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
+          <label>City<input name="city" autocomplete="address-level2" maxlength="100"></label>
+          <label>Country of residence *<input name="country" required maxlength="100" value="GREECE"></label>
+          <label>Saint Patrick Lodge *<select name="lodge" required></select></label>
+          <label id="lodge-other-label" hidden>Name of the other Saint Patrick Lodge *<input name="lodgeOther" maxlength="140"></label>
+          <label>Date of initiation *<input name="initiationDate" type="date" required value="2026-12-19"></label>
+          <label>Lodge office<input name="lodgeOffice" maxlength="100" placeholder="e.g. Worshipful Master"></label>
+          <label>Date appointed to Lodge office<input name="lodgeOfficeDate" type="date"></label>
+          <label>Grand Lodge office of Saint Patrick<input name="grandLodgeOffice" maxlength="100" placeholder="e.g. Grand Officer"></label>
+          <label>Date appointed to Grand Lodge office of Saint Patrick<input name="grandLodgeOfficeDate" type="date"></label>
+        </div>
+        <p id="form-error" class="error" role="alert" hidden></p>
+        <div class="dialog-actions"><button class="button primary" type="submit">Continue</button></div>
+      </form>
+    </section>
+
+    <section id="send-step" class="panel self-form-card" aria-labelledby="send-title" hidden>
+      <p class="eyebrow">Member record</p>
+      <h1 id="send-title">Send your details</h1>
+      <p class="muted">Check your details, then send them to the Grand Secretary by email or WhatsApp.</p>
+      <dl id="review" class="review-list"></dl>
+      <div class="send-actions">
+        <a id="send-email" class="button primary" href="#">Send by email</a>
+        <a id="send-whatsapp" class="button secondary" href="#" target="_blank" rel="noopener">Send by WhatsApp</a>
+        <button id="copy-details" class="button ghost" type="button">Copy details</button>
+      </div>
+      <p id="copy-status" class="success" role="status"></p>
+      <button id="edit-details" class="button ghost" type="button">Change my details</button>
+    </section>
+  </main>
+</body>
+</html>

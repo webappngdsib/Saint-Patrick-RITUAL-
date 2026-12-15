@@ -1,0 +1,120 @@
+(() => {
+  "use strict";
+
+  // Address the "Send by email" button writes to. Leave empty to let the member choose.
+  const GRAND_SECRETARY_EMAIL = "";
+
+  // Same Lodges as the Grand Secretary register: name, year, jurisdiction.
+  const SAINT_PATRICK_LODGES = [
+    ["ATHENIAN SHAMROCK LODGE", "2027", "Greece"],
+    ["Limerick Lodge", "2026", "Kentucky"],
+    ["Downpatrick Lodge", "2025", "Kansas"],
+    ["Buru Lodge", "2024", "Pacific North-West"],
+    ["Florida Lodge T.I.", "2024", "Florida"],
+    ["Lorica Lodge T.I.", "2024", "Indiana"],
+    ["Eri Lodge T.I.", "2024", "England"],
+    ["Eolas Lodge T.I.", "2024", "Scotland"]
+  ];
+  const OTHER_LODGE = "__other__";
+
+  // Column names match the Grand Secretary's "Import members" box.
+  const COLUMNS = [
+    ["firstName", "First name"],
+    ["lastName", "Last name"],
+    ["grandLodge", "Grand Lodge"],
+    ["email", "Email"],
+    ["phone", "Mobile"],
+    ["city", "City"],
+    ["country", "Country of residence"],
+    ["lodge", "Saint Patrick Lodge"],
+    ["initiationDate", "Date of initiation"],
+    ["lodgeOffice", "Lodge office"],
+    ["lodgeOfficeDate", "Date appointed to Lodge office"],
+    ["grandLodgeOffice", "Grand Lodge office of Saint Patrick"],
+    ["grandLodgeOfficeDate", "Date appointed to Grand Lodge office of Saint Patrick"]
+  ];
+  const DATE_FIELDS = new Set(["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"]);
+
+  const $ = (selector) => document.querySelector(selector);
+  const form = $("#self-form");
+  const lodgeSelect = form.elements.lodge;
+  const lodgeOther = form.elements.lodgeOther;
+  let message = "";
+
+  lodgeSelect.replaceChildren(
+    new Option("Choose a Lodge", ""),
+    ...SAINT_PATRICK_LODGES.map(([name, year, place]) => new Option(`${year} · ${name} · ${place}`, name)),
+    new Option("Other Lodge (type the name)", OTHER_LODGE)
+  );
+  lodgeSelect.value = "ATHENIAN SHAMROCK LODGE";
+  lodgeSelect.addEventListener("change", () => {
+    const other = lodgeSelect.value === OTHER_LODGE;
+    $("#lodge-other-label").hidden = !other;
+    lodgeOther.required = other;
+    if (other) lodgeOther.focus();
+  });
+
+  // 2026-12-19 -> 19/12/2026, the form the import box also reads.
+  const showDate = (value) => (value ? value.split("-").reverse().join("/") : "");
+  const csvCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
+
+  form.addEventListener("submit", (event) => {
+    event.preventDefault();
+    const error = $("#form-error");
+    const missing = [...form.querySelectorAll("[required]")].filter((input) => !input.closest("[hidden]") && !input.value.trim());
+    const badEmail = form.elements.email.value && !form.elements.email.checkValidity();
+    if (missing.length || badEmail) {
+      error.textContent = missing.length ? "Please fill in all the fields marked *." : "Please check your email address.";
+      error.hidden = false;
+      (missing[0] || form.elements.email).focus();
+      return;
+    }
+    error.hidden = true;
+
+    const values = Object.fromEntries(COLUMNS.map(([key]) => [key, (form.elements[key].value || "").trim()]));
+    if (values.lodge === OTHER_LODGE) values.lodge = lodgeOther.value.trim();
+    for (const key of DATE_FIELDS) values[key] = showDate(values[key]);
+
+    const filled = COLUMNS.filter(([key]) => values[key]);
+    $("#review").replaceChildren(...filled.flatMap(([key, label]) => {
+      const term = document.createElement("dt");
+      term.textContent = label;
+      const detail = document.createElement("dd");
+      detail.textContent = values[key];
+      return [term, detail];
+    }));
+
+    const name = `${values.firstName} ${values.lastName}`;
+    message = [
+      `Member details for the Grand Secretary register: ${name}`,
+      "",
+      ...filled.map(([key, label]) => `${label}: ${values[key]}`),
+      "",
+      "For Import members (copy the two lines below):",
+      COLUMNS.map(([, label]) => csvCell(label)).join(","),
+      COLUMNS.map(([key]) => csvCell(values[key])).join(",")
+    ].join("\n");
+
+    const subject = `Member details: ${name}`;
+    $("#send-email").href = `mailto:${GRAND_SECRETARY_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
+    $("#send-whatsapp").href = `https://wa.me/?text=${encodeURIComponent(message)}`;
+    $("#copy-status").textContent = "";
+    $("#details-step").hidden = true;
+    $("#send-step").hidden = false;
+    window.scrollTo(0, 0);
+  });
+
+  $("#copy-details").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(message);
+      $("#copy-status").textContent = "Copied. Paste it into a message to the Grand Secretary.";
+    } catch {
+      $("#copy-status").textContent = "Copying is not available here. Please use email or WhatsApp.";
+    }
+  });
+
+  $("#edit-details").addEventListener("click", () => {
+    $("#send-step").hidden = true;
+    $("#details-step").hidden = false;
+  });
+})();
