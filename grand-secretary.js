@@ -1,8 +1,8 @@
 (() => {
   "use strict";
 
-  const VAULT_KEY = "saint-patrick-grand-secretary-v1";
-  const KDF_ITERATIONS = 240000;
+  const API_BASE = (window.SP_MEMBER_API_URL || "https://saint-patrick-grand-secretary-api.onrender.com").replace(/\/$/, "");
+  const TOKEN_KEY = "sp-grand-secretary-session";
   const ASSETS = {
     leftEmblem: "./assets/certificate-cross.svg",
     rightEmblem: "./assets/certificate-emblem.svg",
@@ -28,10 +28,7 @@
 
   const $ = (selector, root = document) => root.querySelector(selector);
   const $$ = (selector, root = document) => [...root.querySelectorAll(selector)];
-  const enc = new TextEncoder();
-  const dec = new TextDecoder();
-  let vaultKey = null;
-  let vaultRecord = null;
+  let token = sessionStorage.getItem(TOKEN_KEY) || "";
   let db = null;
   let selected = new Set();
   let toastTimer;
@@ -39,19 +36,12 @@
   const screen = $("#vault-screen");
   const appScreen = $("#app-screen");
   const vaultForm = $("#vault-form");
-  const vaultPass = $("#vault-passphrase");
-  const vaultConfirm = $("#vault-confirm");
+  const accessCode = $("#access-code");
   const vaultError = $("#vault-error");
   const memberDialog = $("#member-dialog");
   const memberForm = $("#member-form");
   const builderForm = $("#builder-form");
 
-  const b64 = (bytes) => {
-    let binary = "";
-    for (const byte of bytes) binary += String.fromCharCode(byte);
-    return btoa(binary);
-  };
-  const fromB64 = (value) => Uint8Array.from(atob(value), (char) => char.charCodeAt(0));
   const escapeHtml = (value) => String(value ?? "").replace(/[&<>"']/g, (char) => ({
     "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;",
   })[char]);
@@ -62,36 +52,22 @@
   };
   const fullName = (member) => [member.firstName, member.lastName].filter(Boolean).join(" ");
 
-  async function deriveKey(passphrase, salt) {
-    const material = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
-    return crypto.subtle.deriveKey(
-      { name: "PBKDF2", salt, iterations: KDF_ITERATIONS, hash: "SHA-256" },
-      material,
-      { name: "AES-GCM", length: 256 },
-      false,
-      ["encrypt", "decrypt"],
-    );
-  }
-
-  async function sealState(value, key = vaultKey, salt = vaultRecord?.salt) {
-    const iv = crypto.getRandomValues(new Uint8Array(12));
-    const cipher = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, key, enc.encode(JSON.stringify(value)));
-    const record = { format: "sp-grand-secretary-vault", version: 1, kdf: "PBKDF2-SHA-256", iterations: KDF_ITERATIONS, salt, iv: b64(iv), ciphertext: b64(new Uint8Array(cipher)) };
-    localStorage.setItem(VAULT_KEY, JSON.stringify(record));
-    vaultRecord = record;
-  }
-
-  async function openState(record, passphrase) {
-    const key = await deriveKey(passphrase, fromB64(record.salt));
-    const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(record.iv) }, key, fromB64(record.ciphertext));
-    return { key, state: JSON.parse(dec.decode(clear)) };
-  }
-
-  const emptyState = () => ({ version: 1, members: [], settings: structuredClone(defaults) });
-
-  async function saveState() {
-    if (!db || !vaultKey) return;
-    await sealState(db);
+  async function api(path, options = {}) {
+    const headers = { "Content-Type": "application/json", ...(options.headers || {}) };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    let response;
+    try {
+      response = await fetch(`${API_BASE}${path}`, { ...options, headers, cache: "no-store" });
+    } catch {
+      throw new Error("The shared database cannot be reached. It may still be starting; wait a moment and try again.");
+    }
+    const payload = response.status === 204 ? null : await response.json().catch(() => ({}));
+    if (response.status === 401 && token) {
+      logOut(false);
+      throw new Error("Your sign-in expired. Enter the shared access code again.");
+    }
+    if (!response.ok) throw new Error(payload?.error || `Request failed (${response.status}).`);
+    return payload;
   }
 
   function showToast(message) {
@@ -99,40 +75,33 @@
     toast.textContent = message;
     toast.classList.add("show");
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+    toastTimer = setTimeout(() => toast.classList.remove("show"), 2800);
   }
 
-  function refreshVaultScreen() {
-    const existing = localStorage.getItem(VAULT_KEY);
-    $("#vault-title").textContent = existing ? "Grand Secretary" : "Set up your register";
-    $("#vault-copy").textContent = existing
-      ? "Enter your passphrase to unlock the encrypted register."
-      : "Create a passphrase to encrypt this register on this device.";
-    $("#confirm-label").hidden = Boolean(existing);
-    vaultConfirm.hidden = Boolean(existing);
-    vaultConfirm.required = !existing;
-    $("#vault-submit").textContent = existing ? "Open encrypted register" : "Create encrypted register";
-    $("#restore-backup-button").hidden = false;
-    vaultPass.value = "";
-    vaultConfirm.value = "";
-    vaultError.hidden = true;
+  function showLogin(message = "") {
     screen.hidden = false;
     appScreen.hidden = true;
     $("#backup-button").hidden = true;
     $("#lock-button").hidden = true;
-    $("#vault-state").textContent = existing ? "Encrypted register locked" : "New local register";
-    vaultPass.focus();
+    $("#vault-state").textContent = "Shared member database";
+    accessCode.value = "";
+    vaultError.textContent = message;
+    vaultError.hidden = !message;
+    accessCode.focus();
   }
 
-  function enterApp(state, key, record) {
-    db = { ...emptyState(), ...state, settings: { ...structuredClone(defaults), ...(state.settings || {}), images: { ...((state.settings || {}).images || {}) } } };
-    vaultKey = key;
-    vaultRecord = record;
+  function cleanSettings(settings) {
+    return { ...structuredClone(defaults), ...(settings || {}), images: { ...((settings || {}).images || {}) } };
+  }
+
+  async function loadRegister() {
+    const [membersResult, settingsResult] = await Promise.all([api("/api/members"), api("/api/settings")]);
+    db = { members: membersResult.members || [], settings: cleanSettings(settingsResult.settings) };
     screen.hidden = true;
     appScreen.hidden = false;
     $("#backup-button").hidden = false;
     $("#lock-button").hidden = false;
-    $("#vault-state").textContent = "Encrypted local register unlocked";
+    $("#vault-state").textContent = "Connected to shared database";
     hydrateBuilder();
     refreshMemberTable();
     refreshCertificatePreview();
@@ -141,75 +110,55 @@
   vaultForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     vaultError.hidden = true;
-    const passphrase = vaultPass.value;
-    const saved = localStorage.getItem(VAULT_KEY);
+    const button = $("#vault-submit");
+    button.disabled = true;
+    button.textContent = "Connecting…";
     try {
-      if (saved) {
-        const record = JSON.parse(saved);
-        const opened = await openState(record, passphrase);
-        enterApp(opened.state, opened.key, record);
-        vaultPass.value = "";
-      } else {
-        if (passphrase.length < 10) throw new Error("Choose a passphrase with at least 10 characters.");
-        if (passphrase !== vaultConfirm.value) throw new Error("The passphrases do not match.");
-        const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
-        const key = await deriveKey(passphrase, fromB64(salt));
-        const state = emptyState();
-        vaultKey = key;
-        vaultRecord = { salt };
-        await sealState(state, key, salt);
-        enterApp(state, key, vaultRecord);
-        vaultPass.value = "";
-        vaultConfirm.value = "";
-        showToast("Encrypted register created on this device.");
-      }
+      const result = await api("/api/login", { method: "POST", body: JSON.stringify({ accessCode: accessCode.value }) });
+      token = result.token;
+      sessionStorage.setItem(TOKEN_KEY, token);
+      accessCode.value = "";
+      await loadRegister();
     } catch (error) {
-      vaultError.textContent = error.name === "OperationError" ? "That passphrase did not unlock this register." : error.message;
-      vaultError.hidden = false;
-      vaultPass.focus();
+      showLogin(error.message);
+    } finally {
+      button.disabled = false;
+      button.textContent = "Open shared register";
     }
   });
 
-  $("#lock-button").addEventListener("click", () => {
-    vaultKey = null;
+  function logOut(show = true) {
+    token = "";
     db = null;
     selected.clear();
-    refreshVaultScreen();
-  });
+    sessionStorage.removeItem(TOKEN_KEY);
+    if (show) showLogin();
+  }
+  $("#lock-button").addEventListener("click", () => logOut());
 
-  $("#backup-button").addEventListener("click", () => {
-    if (!vaultRecord) return;
-    const blob = new Blob([JSON.stringify({ ...vaultRecord, exportedAt: new Date().toISOString() }, null, 2)], { type: "application/json" });
-    const url = URL.createObjectURL(blob);
-    const link = Object.assign(document.createElement("a"), { href: url, download: `saint-patrick-encrypted-register-${new Date().toISOString().slice(0, 10)}.json` });
-    link.click();
-    URL.revokeObjectURL(url);
-    showToast("Encrypted backup downloaded.");
-  });
-
-  $("#restore-backup-button").addEventListener("click", () => $("#restore-file").click());
-  $("#restore-file").addEventListener("change", async (event) => {
-    const file = event.target.files?.[0];
-    if (!file) return;
+  $("#backup-button").addEventListener("click", async () => {
+    if (!confirm("This export contains members’ personal information. Save it only to a secure location. Continue?")) return;
     try {
-      const record = JSON.parse(await file.text());
-      if (record.format !== "sp-grand-secretary-vault" || !record.salt || !record.iv || !record.ciphertext) throw new Error("This is not a recognised encrypted register backup.");
-      const passphrase = prompt("Enter the passphrase for this encrypted backup:");
-      if (passphrase === null) return;
-      const opened = await openState(record, passphrase);
-      localStorage.setItem(VAULT_KEY, JSON.stringify(record));
-      enterApp(opened.state, opened.key, record);
-      showToast("Encrypted backup restored on this device.");
-    } catch (error) {
-      alert(error.name === "OperationError" ? "The passphrase is incorrect or the backup is damaged." : error.message);
-    } finally {
-      event.target.value = "";
-    }
+      const backup = await api("/api/backup");
+      const blob = new Blob([JSON.stringify(backup, null, 2)], { type: "application/json" });
+      const url = URL.createObjectURL(blob);
+      const link = Object.assign(document.createElement("a"), { href: url, download: `saint-patrick-member-register-${new Date().toISOString().slice(0, 10)}.json` });
+      link.click();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+      showToast("Register export downloaded. Keep it secure.");
+    } catch (error) { showToast(error.message); }
   });
 
-  function nextRegistryNumber() {
-    const max = db.members.reduce((value, member) => Math.max(value, Number.parseInt(member.registry, 10) || 12000), 12000);
-    return String(max + 1).padStart(5, "0");
+  async function refreshFromServer() {
+    const result = await api("/api/members");
+    db.members = result.members || [];
+    refreshMemberTable();
+    refreshCertificatePreview();
+  }
+
+  async function nextRegistryNumber() {
+    try { return (await api("/api/next-registry")).registry; }
+    catch { return "Assigned on save"; }
   }
 
   function clearMemberForm(member = null) {
@@ -221,49 +170,48 @@
       }
       $("#member-dialog-title").textContent = "Edit member";
     } else {
-      memberForm.elements.registry.value = nextRegistryNumber();
-      memberForm.elements.initiationDate.value = new Date().toISOString().slice(0, 10);
+      memberForm.elements.id.value = "";
+      memberForm.elements.registry.value = "Assigned on save";
+      memberForm.elements.initiationDate.value = new Date().toLocaleDateString("en-CA");
       $("#member-dialog-title").textContent = "New member";
     }
   }
 
-  $("#new-member-button").addEventListener("click", () => {
+  $("#new-member-button").addEventListener("click", async () => {
     clearMemberForm();
     memberDialog.showModal();
     memberForm.elements.firstName.focus();
+    memberForm.elements.registry.value = await nextRegistryNumber();
   });
   $$('[data-close-dialog]').forEach((button) => button.addEventListener("click", () => memberDialog.close()));
 
   memberForm.addEventListener("submit", async (event) => {
     event.preventDefault();
-    const formData = Object.fromEntries(new FormData(memberForm).entries());
-    const existingIndex = db.members.findIndex((member) => member.id === formData.id);
-    const record = { ...formData, id: formData.id || crypto.randomUUID(), registry: formData.registry || nextRegistryNumber() };
-    const duplicate = db.members.find((member) => member.registry === record.registry && member.id !== record.id);
-    if (duplicate) {
-      alert(`Register number ${record.registry} is already in use.`);
-      return;
-    }
-    if (existingIndex >= 0) db.members[existingIndex] = record;
-    else db.members.push(record);
-    await saveState();
-    memberDialog.close();
-    refreshMemberTable();
-    refreshCertificatePreview();
-    showToast(existingIndex >= 0 ? "Member record updated." : `Member ${record.registry} added.`);
+    const values = Object.fromEntries(new FormData(memberForm).entries());
+    const existingId = values.id;
+    delete values.id;
+    delete values.registry;
+    const saveButton = $("button[type=submit]", memberForm);
+    saveButton.disabled = true;
+    try {
+      const result = await api(existingId ? `/api/members/${encodeURIComponent(existingId)}` : "/api/members", {
+        method: existingId ? "PUT" : "POST", body: JSON.stringify(values),
+      });
+      memberDialog.close();
+      await refreshFromServer();
+      showToast(existingId ? "Member record updated." : `Member ${result.member.registry} added to the shared register.`);
+    } catch (error) { alert(error.message); }
+    finally { saveButton.disabled = false; }
   });
 
   function distinctValues(key) {
     return [...new Set(db.members.map((member) => member[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   }
-
   function setFilterOptions(id, values, label) {
-    const select = $(id);
-    const current = select.value;
+    const select = $(id), current = select.value;
     select.replaceChildren(new Option(label, ""), ...values.map((value) => new Option(value, value)));
     if (values.includes(current)) select.value = current;
   }
-
   function passesFilters(member) {
     const query = $("#member-search").value.trim().toLocaleLowerCase();
     const haystack = [fullName(member), member.registry, member.email, member.phone, member.lodge, member.grandLodge, member.city, member.country].join(" ").toLocaleLowerCase();
@@ -274,19 +222,27 @@
       && (!$("#filter-country").value || member.country === $("#filter-country").value)
       && (!$("#filter-year").value || year === $("#filter-year").value);
   }
-
   function visibleMembers() {
     return [...db.members].sort((a, b) => (Number(a.registry) || 0) - (Number(b.registry) || 0)).filter(passesFilters);
   }
-
+  function refreshDatalists() {
+    for (const [selector, key] of [["#grand-lodge-options", "grandLodge"], ["#country-options", "country"], ["#lodge-options", "lodge"]]) {
+      $(selector).replaceChildren(...distinctValues(key).map((value) => new Option(value, value)));
+    }
+  }
+  function updateSelectionControls() {
+    selected = new Set([...selected].filter((id) => db.members.some((member) => member.id === id)));
+    $("#selected-count").textContent = String(selected.size);
+    $("#open-selected-certificates").disabled = selected.size === 0;
+    $("#print-certificates").disabled = selected.size === 0;
+  }
   function refreshMemberTable() {
     if (!db) return;
     setFilterOptions("#filter-lodge", distinctValues("lodge"), "All Lodges");
     setFilterOptions("#filter-grand-lodge", distinctValues("grandLodge"), "All Grand Lodges");
     setFilterOptions("#filter-country", distinctValues("country"), "All Countries");
     setFilterOptions("#filter-year", [...new Set(db.members.map((member) => member.initiationDate?.slice(0, 4)).filter(Boolean))].sort().reverse(), "All years");
-    const list = visibleMembers();
-    const body = $("#members-body");
+    const list = visibleMembers(), body = $("#members-body");
     body.replaceChildren();
     for (const member of list) {
       const row = document.createElement("tr");
@@ -301,38 +257,19 @@
     $("#empty-state").hidden = list.length > 0;
     $("#table-summary").textContent = `Showing ${list.length} of ${db.members.length} members`;
     $("#member-count").textContent = String(db.members.length);
-    const allVisibleSelected = list.length > 0 && list.every((member) => selected.has(member.id));
-    $("#select-visible").checked = allVisibleSelected;
+    $("#select-visible").checked = list.length > 0 && list.every((member) => selected.has(member.id));
     updateSelectionControls();
     refreshDatalists();
   }
-
-  function refreshDatalists() {
-    const mapping = [["#grand-lodge-options", "grandLodge"], ["#country-options", "country"], ["#lodge-options", "lodge"]];
-    for (const [selector, key] of mapping) {
-      const list = $(selector);
-      list.replaceChildren(...distinctValues(key).map((value) => new Option(value, value)));
-    }
-  }
-
-  function updateSelectionControls() {
-    selected = new Set([...selected].filter((id) => db.members.some((member) => member.id === id)));
-    $("#selected-count").textContent = String(selected.size);
-    $("#open-selected-certificates").disabled = selected.size === 0;
-    $("#print-certificates").disabled = selected.size === 0;
-  }
-
   $("#members-body").addEventListener("change", (event) => {
-    const checkbox = event.target.closest("[data-select-member]");
-    if (!checkbox) return;
-    checkbox.checked ? selected.add(checkbox.dataset.selectMember) : selected.delete(checkbox.dataset.selectMember);
+    const box = event.target.closest("[data-select-member]");
+    if (!box) return;
+    box.checked ? selected.add(box.dataset.selectMember) : selected.delete(box.dataset.selectMember);
     updateSelectionControls();
     refreshCertificatePreview();
   });
-
   $("#members-body").addEventListener("click", async (event) => {
-    const edit = event.target.closest("[data-edit]");
-    const remove = event.target.closest("[data-delete]");
+    const edit = event.target.closest("[data-edit]"), remove = event.target.closest("[data-delete]");
     if (edit) {
       const member = db.members.find((entry) => entry.id === edit.dataset.edit);
       clearMemberForm(member);
@@ -340,13 +277,13 @@
     }
     if (remove) {
       const member = db.members.find((entry) => entry.id === remove.dataset.delete);
-      if (!member || !confirm(`Delete member ${fullName(member)} (${member.registry}) from this local register?`)) return;
-      db.members = db.members.filter((entry) => entry.id !== member.id);
-      selected.delete(member.id);
-      await saveState();
-      refreshMemberTable();
-      refreshCertificatePreview();
-      showToast("Member record deleted.");
+      if (!member || !confirm(`Delete ${fullName(member)} (${member.registry}) from the shared register?`)) return;
+      try {
+        await api(`/api/members/${encodeURIComponent(member.id)}`, { method: "DELETE" });
+        selected.delete(member.id);
+        await refreshFromServer();
+        showToast("Member record deleted from the shared register.");
+      } catch (error) { showToast(error.message); }
     }
   });
 
@@ -383,33 +320,20 @@
   }
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
 
-  function currentSettingsFromForm() {
-    const values = Object.fromEntries(new FormData(builderForm).entries());
-    return { ...db.settings, ...values, nameSize: Number(values.nameSize || defaults.nameSize), images: { ...db.settings.images } };
-  }
-
-  function imageFor(key, settings = db.settings) {
-    return settings.images?.[key] || ASSETS[key];
-  }
-
+  function imageFor(key, settings = db.settings) { return settings.images?.[key] || ASSETS[key]; }
   function certificateMarkup(member, settings = db.settings, sample = false) {
-    const memberName = member ? fullName(member) : "Member Name";
     const registry = member?.registry || "12001";
-    const lodge = member?.lodge || "LODGE NAME";
-    const date = member?.initiationDate ? formatDate(member.initiationDate) : "Date of initiation";
     const opening = escapeHtml(settings.opening).replace(/\n/g, "<br>");
-    const admission = escapeHtml(settings.admission);
     const closing = escapeHtml(settings.closing).replace(/\{registry\}/g, escapeHtml(registry));
     return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt">
       <img class="cert-watermark" src="${escapeHtml(imageFor("watermark", settings))}" alt="">
       <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
-      <div class="cert-body"><p>${admission}</p><p class="cert-member-name">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p>${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
+      <div class="cert-body"><p>${escapeHtml(settings.admission)}</p><p class="cert-member-name">${escapeHtml(member ? fullName(member) : "Member Name")}</p><p>of <strong class="cert-lodge">${escapeHtml(member?.lodge || "LODGE NAME")}</strong></p><p>Given on ${escapeHtml(member?.initiationDate ? formatDate(member.initiationDate) : "Date of initiation")}, Anno Domini.</p><p>${closing}</p></div>
       <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
       ${sample ? '<span class="sample-tag">PREVIEW</span>' : ""}
     </article>`;
   }
-
   function refreshCertificatePreview() {
     if (!db) return;
     const members = db.members.filter((member) => selected.has(member.id));
@@ -420,12 +344,10 @@
       : '<div class="panel empty-state"><span class="empty-icon">☘</span><h3>Select members from the members list</h3><p class="muted">The selected certificate will be previewed here.</p><button id="back-to-members" class="button secondary" type="button">Choose members</button></div>';
     $("#back-to-members")?.addEventListener("click", () => openView("members"));
   }
-
   $("#print-certificates").addEventListener("click", () => {
     const members = db.members.filter((member) => selected.has(member.id));
     if (!members.length) return;
-    const root = $("#print-root");
-    root.replaceChildren(...members.map((member) => {
+    $("#print-root").replaceChildren(...members.map((member) => {
       const page = document.createElement("section");
       page.className = "print-page";
       page.innerHTML = certificateMarkup(member);
@@ -434,37 +356,42 @@
     window.print();
   });
 
+  function currentSettingsFromForm() {
+    const values = Object.fromEntries(new FormData(builderForm).entries());
+    return { ...db.settings, ...values, nameSize: Number(values.nameSize || defaults.nameSize), images: { ...db.settings.images } };
+  }
   function hydrateBuilder() {
     for (const [key, value] of Object.entries(db.settings)) {
       const input = builderForm.elements.namedItem(key);
       if (input && typeof value !== "object") input.value = value;
     }
     $("#name-size-output").value = `${db.settings.nameSize} pt`;
-    $$(".clear-image", builderForm).forEach((button) => button.remove());
+    $(".clear-image", builderForm)?.remove();
     $$("[data-image]", builderForm).forEach((input) => {
-      const key = input.dataset.image;
-      const clearButton = document.createElement("button");
-      clearButton.type = "button";
-      clearButton.className = "button ghost clear-image";
-      clearButton.textContent = "Use original image";
-      clearButton.addEventListener("click", async () => {
-        delete db.settings.images[key];
-        await saveState();
-        renderBuilderPreview();
-        showToast("Original certificate image restored.");
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "button ghost clear-image";
+      button.textContent = "Use original image";
+      button.addEventListener("click", async () => {
+        delete db.settings.images[input.dataset.image];
+        try {
+          const result = await api("/api/settings", { method: "PUT", body: JSON.stringify({ settings: db.settings }) });
+          db.settings = cleanSettings(result.settings);
+          renderBuilderPreview();
+          refreshCertificatePreview();
+          showToast("Original certificate image restored.");
+        } catch (error) { showToast(error.message); }
       });
-      input.insertAdjacentElement("afterend", clearButton);
+      input.insertAdjacentElement("afterend", button);
     });
     renderBuilderPreview();
   }
-
   function renderBuilderPreview() {
-    if (!db || !builderForm) return;
+    if (!db) return;
     const settings = currentSettingsFromForm();
     $("#builder-preview").innerHTML = certificateMarkup({ firstName: "Sample", lastName: "Sir Knight", registry: "12001", lodge: "Athenian Shamrock Lodge", initiationDate: "2026-12-19" }, settings, true);
     $("#name-size-output").value = `${settings.nameSize} pt`;
   }
-
   builderForm.addEventListener("input", renderBuilderPreview);
   builderForm.addEventListener("change", async (event) => {
     const input = event.target.closest("[data-image]");
@@ -480,48 +407,47 @@
       canvas.height = Math.max(1, Math.round(bitmap.height * scale));
       canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
       const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", .88));
+      bitmap.close();
       if (!blob) throw new Error("The image could not be processed.");
       const reader = new FileReader();
-      reader.onload = async () => {
+      reader.onload = () => {
         db.settings.images[input.dataset.image] = reader.result;
-        try {
-          await saveState();
-          renderBuilderPreview();
-          showToast("Image added to the encrypted certificate design.");
-        } catch {
-          delete db.settings.images[input.dataset.image];
-          showToast("The image is too large for this browser's local storage.");
-        }
+        renderBuilderPreview();
+        showToast("Image ready. Save the certificate design to share it with everyone.");
       };
       reader.readAsDataURL(blob);
-      bitmap.close();
-    } catch (error) {
-      showToast(error.message || "Image could not be loaded.");
-    }
+    } catch (error) { showToast(error.message || "Image could not be loaded."); }
   });
-
   builderForm.addEventListener("submit", async (event) => {
     event.preventDefault();
     db.settings = currentSettingsFromForm();
+    const button = $("button[type=submit]", builderForm);
+    button.disabled = true;
     try {
-      await saveState();
+      const result = await api("/api/settings", { method: "PUT", body: JSON.stringify({ settings: db.settings }) });
+      db.settings = cleanSettings(result.settings);
       renderBuilderPreview();
       $("#builder-status").hidden = false;
       setTimeout(() => { $("#builder-status").hidden = true; }, 2500);
       refreshCertificatePreview();
-    } catch {
-      showToast("The design could not be saved. Remove a large custom image and try again.");
-    }
+    } catch (error) { showToast(error.message); }
+    finally { button.disabled = false; }
   });
-
   $("#reset-template").addEventListener("click", async () => {
-    if (!confirm("Restore the original certificate wording, images and signatories? Member records will not be changed.")) return;
-    db.settings = structuredClone(defaults);
-    await saveState();
-    hydrateBuilder();
-    refreshCertificatePreview();
-    showToast("Original certificate template restored.");
+    if (!confirm("Restore the original certificate wording, images and signatories for everyone?")) return;
+    try {
+      const result = await api("/api/settings", { method: "PUT", body: JSON.stringify({ settings: structuredClone(defaults) }) });
+      db.settings = cleanSettings(result.settings);
+      hydrateBuilder();
+      refreshCertificatePreview();
+      showToast("Original certificate template restored for all users.");
+    } catch (error) { showToast(error.message); }
   });
 
-  refreshVaultScreen();
+  async function start() {
+    if (!token) return showLogin();
+    try { await loadRegister(); }
+    catch (error) { logOut(false); showLogin(error.message); }
+  }
+  start();
 })();
