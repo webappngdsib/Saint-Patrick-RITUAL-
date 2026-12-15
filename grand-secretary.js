@@ -406,6 +406,17 @@
     ["Graham John", "Hancock", "Grand Pursuivant"],
     ["Simon David", "Robinson", "Grand Pursuivant"]
   ].map((row) => row.join("\t")).join("\n");
+  // Officers of Athenian Shamrock Lodge. Names already in the register are spelled the
+  // same as in the Grand Officers list, so those members are updated, not added twice.
+  const LODGE_OFFICERS = [
+    ["First name", "Last name", "Lodge office", "Saint Patrick Lodge"],
+    ["Paul Weldon", "Johnston (KGC)", "Knight Commander", "ATHENIAN SHAMROCK LODGE"],
+    ["Paul Stephen", "Hollebone", "Priest", "ATHENIAN SHAMROCK LODGE"],
+    ["Ioannis", "Benetatos", "Senior Warden", "ATHENIAN SHAMROCK LODGE"],
+    ["Tony", "Lewis", "Junior Warden", "ATHENIAN SHAMROCK LODGE"],
+    ["Simon Edwin", "Polkinghorne (KGC)", "Master of Ceremonies", "ATHENIAN SHAMROCK LODGE"],
+    ["Dimitrios", "Skiadopoulos", "Deacon and Sentinel", "ATHENIAN SHAMROCK LODGE"]
+  ].map((row) => row.join("\t")).join("\n");
 
   function parseRows(text) {
     const firstLine = text.split(/\r?\n/, 1)[0] || "";
@@ -445,8 +456,9 @@
     if (rows.length < 2) return { error: "Add a row of column names and at least one member." };
     const fields = rows[0].map((name) => IMPORT_COLUMNS[name.toLowerCase().replace(/[^a-z]/g, "")] || null);
     if (!fields.includes("firstName") || !fields.includes("lastName")) return { error: "The first row must include the columns First name and Last name." };
-    const known = new Set(db.members.map((member) => fullName(member).toLocaleLowerCase()));
-    const members = [], skipped = [];
+    const existing = new Map(db.members.map((member) => [fullName(member).toLocaleLowerCase(), member]));
+    const known = new Set();
+    const members = [], updates = [], skipped = [];
     for (const cells of rows.slice(1)) {
       const record = {};
       fields.forEach((field, index) => { if (field && cells[index]) record[field] = cells[index]; });
@@ -456,9 +468,17 @@
       const name = fullName(record).toLocaleLowerCase();
       if (known.has(name)) { skipped.push(fullName(record)); continue; }
       known.add(name);
+      const member = existing.get(name);
+      if (member) {
+        // Already in the register: only fill in details that are still empty.
+        const changes = Object.fromEntries(Object.entries(record).filter(([key, value]) => key !== "registry" && value && !member[key]));
+        if (Object.keys(changes).length) updates.push({ member, changes });
+        else skipped.push(fullName(record));
+        continue;
+      }
       members.push(record);
     }
-    return { members, skipped };
+    return { members, updates, skipped };
   }
 
   function updateImportSummary() {
@@ -467,7 +487,11 @@
     const result = readImport();
     importSummary.textContent = result.error
       ? result.error
-      : `${result.members.length} member${result.members.length === 1 ? "" : "s"} ready to import${result.skipped.length ? `; ${result.skipped.length} skipped (already in the register or without a name)` : ""}.`;
+      : [
+        `${result.members.length} new member${result.members.length === 1 ? "" : "s"} ready to import`,
+        result.updates.length ? `${result.updates.length} already in the register will get the new details (${result.updates.map(({ member }) => fullName(member)).join(", ")})` : "",
+        result.skipped.length ? `${result.skipped.length} skipped (nothing new or without a name)` : ""
+      ].filter(Boolean).join("; ") + ".";
   }
 
   $("#qr-button").addEventListener("click", () => $("#qr-dialog").showModal());
@@ -482,6 +506,7 @@
   });
   $$("[data-close-import]").forEach((button) => button.addEventListener("click", () => importDialog.close()));
   $("#import-officers").addEventListener("click", () => { importText.value = GRAND_OFFICERS; updateImportSummary(); });
+  $("#import-lodge-officers").addEventListener("click", () => { importText.value = LODGE_OFFICERS; updateImportSummary(); });
   importText.addEventListener("input", updateImportSummary);
   $("#import-file").addEventListener("change", async (event) => {
     const file = event.target.files?.[0];
@@ -492,8 +517,8 @@
   $("#import-form").addEventListener("submit", async (event) => {
     event.preventDefault();
     const result = readImport();
-    if (result.error || !result.members.length) {
-      importError.textContent = result.error || "There are no new members to import.";
+    if (result.error || (!result.members.length && !result.updates.length)) {
+      importError.textContent = result.error || "There are no new members or new details to import.";
       importError.hidden = false;
       return;
     }
@@ -503,11 +528,12 @@
       used.add(record.registry);
       db.members.push({ id: crypto.randomUUID(), ...record });
     }
+    for (const { member, changes } of result.updates) Object.assign(member, changes);
     await saveState();
     importDialog.close();
     refreshMemberTable();
     refreshCertificatePreview();
-    showToast(`${result.members.length} member${result.members.length === 1 ? "" : "s"} imported.`);
+    showToast(`${result.members.length} member${result.members.length === 1 ? "" : "s"} imported${result.updates.length ? `, ${result.updates.length} updated` : ""}.`);
   });
 
   function distinctValues(key) {
