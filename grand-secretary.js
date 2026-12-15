@@ -309,6 +309,137 @@
     showToast(existingIndex >= 0 ? "Member record updated." : `Member ${record.registry} added.`);
   });
 
+  // Import members from rows pasted from a spreadsheet or from a CSV/TXT file.
+  // Columns are matched by their names; unknown columns are ignored. Members whose
+  // first and last name are already in the register are skipped. Each new member
+  // gets the next free register number.
+  const importDialog = $("#import-dialog");
+  const importText = $("#import-text");
+  const importSummary = $("#import-summary");
+  const importError = $("#import-error");
+  const IMPORT_COLUMNS = {
+    firstname: "firstName", lastname: "lastName", surname: "lastName",
+    grandlodge: "grandLodge", email: "email", mobile: "phone", phone: "phone", city: "city",
+    country: "country", countryofresidence: "country",
+    saintpatricklodge: "lodge", lodge: "lodge",
+    registernumber: "registry", registry: "registry",
+    dateofinitiation: "initiationDate", initiationdate: "initiationDate",
+    lodgeoffice: "lodgeOffice", dateappointedtolodgeoffice: "lodgeOfficeDate",
+    grandlodgeoffice: "grandLodgeOffice", grandlodgeofficeofsaintpatrick: "grandLodgeOffice",
+    dateappointedtograndlodgeoffice: "grandLodgeOfficeDate", dateappointedtograndlodgeofficeofsaintpatrick: "grandLodgeOfficeDate"
+  };
+  const GRAND_OFFICERS = [
+    ["First name", "Last name", "Grand Lodge office of Saint Patrick"],
+    ["Paul Weldon", "Johnston (KGC)", "Grand Commander"],
+    ["Simon Edwin", "Polkinghorne (KGC)", "Grand Chancellor"],
+    ["Russell Eugene", "Bridges", "Grand Prelate"],
+    ["Christian", "Amine (KGC)", "Grand Registrar"],
+    ["Christopher Francis", "Hatton", "Grand Senior Warden"],
+    ["John David", "Cashion", "Grand Junior Warden"],
+    ["Michael Scott", "Doxsee (KGC)", "Grand Master of Ceremonies"],
+    ["Robert", "Dupel (KGC)", "Grand Senior Deacon"],
+    ["Jean-Philippe", "Dakhil", "Grand Junior Deacon"],
+    ["Joseph Walter", "McIntyre", "Grand Herald"],
+    ["Jason Critchlow", "Varner (KGC)", "Grand Herald"],
+    ["Graham John", "Hancock", "Grand Pursuivant"],
+    ["Simon David", "Robinson", "Grand Pursuivant"]
+  ].map((row) => row.join("\t")).join("\n");
+
+  function parseRows(text) {
+    const firstLine = text.split(/\r?\n/, 1)[0] || "";
+    const delimiter = firstLine.includes("\t") ? "\t" : (firstLine.split(";").length > firstLine.split(",").length ? ";" : ",");
+    const rows = [];
+    let row = [], cell = "", quoted = false;
+    for (let i = 0; i < text.length; i += 1) {
+      const char = text[i];
+      if (quoted) {
+        if (char === '"' && text[i + 1] === '"') { cell += '"'; i += 1; }
+        else if (char === '"') quoted = false;
+        else cell += char;
+      } else if (char === '"' && cell === "") quoted = true;
+      else if (char === delimiter) { row.push(cell); cell = ""; }
+      else if (char === "\n" || char === "\r") {
+        if (char === "\r" && text[i + 1] === "\n") i += 1;
+        row.push(cell); rows.push(row); row = []; cell = "";
+      } else cell += char;
+    }
+    row.push(cell); rows.push(row);
+    return rows.map((cells) => cells.map((value) => value.trim())).filter((cells) => cells.some(Boolean));
+  }
+
+  function importDate(value) {
+    if (!value) return "";
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const match = value.match(/^(\d{1,2})[/.\-](\d{1,2})[/.\-](\d{4})$/);
+    return match ? `${match[3]}-${match[2].padStart(2, "0")}-${match[1].padStart(2, "0")}` : "";
+  }
+
+  function readImport() {
+    const rows = parseRows(importText.value.replace(/^﻿/, ""));
+    if (rows.length < 2) return { error: "Add a row of column names and at least one member." };
+    const fields = rows[0].map((name) => IMPORT_COLUMNS[name.toLowerCase().replace(/[^a-z]/g, "")] || null);
+    if (!fields.includes("firstName") || !fields.includes("lastName")) return { error: "The first row must include the columns First name and Last name." };
+    const known = new Set(db.members.map((member) => fullName(member).toLocaleLowerCase()));
+    const members = [], skipped = [];
+    for (const cells of rows.slice(1)) {
+      const record = {};
+      fields.forEach((field, index) => { if (field && cells[index]) record[field] = cells[index]; });
+      if (!record.firstName || !record.lastName) { skipped.push(cells.join(" ")); continue; }
+      ["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"].forEach((key) => { if (record[key]) record[key] = importDate(record[key]); });
+      const name = fullName(record).toLocaleLowerCase();
+      if (known.has(name)) { skipped.push(fullName(record)); continue; }
+      known.add(name);
+      members.push(record);
+    }
+    return { members, skipped };
+  }
+
+  function updateImportSummary() {
+    importError.hidden = true;
+    if (!importText.value.trim()) { importSummary.textContent = ""; return; }
+    const result = readImport();
+    importSummary.textContent = result.error
+      ? result.error
+      : `${result.members.length} member${result.members.length === 1 ? "" : "s"} ready to import${result.skipped.length ? `; ${result.skipped.length} skipped (already in the register or without a name)` : ""}.`;
+  }
+
+  $("#import-members-button").addEventListener("click", () => {
+    $("#import-form").reset();
+    importSummary.textContent = "";
+    importError.hidden = true;
+    importDialog.showModal();
+    importText.focus();
+  });
+  $$("[data-close-import]").forEach((button) => button.addEventListener("click", () => importDialog.close()));
+  $("#import-officers").addEventListener("click", () => { importText.value = GRAND_OFFICERS; updateImportSummary(); });
+  importText.addEventListener("input", updateImportSummary);
+  $("#import-file").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    if (!file) return;
+    importText.value = await file.text();
+    updateImportSummary();
+  });
+  $("#import-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const result = readImport();
+    if (result.error || !result.members.length) {
+      importError.textContent = result.error || "There are no new members to import.";
+      importError.hidden = false;
+      return;
+    }
+    const used = new Set(db.members.map((member) => member.registry));
+    for (const record of result.members) {
+      if (!record.registry || used.has(record.registry)) record.registry = nextRegistryNumber();
+      used.add(record.registry);
+      db.members.push({ id: crypto.randomUUID(), ...record });
+    }
+    await saveState();
+    importDialog.close();
+    refreshMemberTable();
+    refreshCertificatePreview();
+    showToast(`${result.members.length} member${result.members.length === 1 ? "" : "s"} imported.`);
+  });
+
   function distinctValues(key) {
     return [...new Set(db.members.map((member) => member[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   }
