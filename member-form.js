@@ -35,6 +35,14 @@
   ];
   const DATE_FIELDS = new Set(["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"]);
 
+  // Greece in any spelling (Ελλάδα, Ελλάς, Hellas, greece...) is saved as GREECE.
+  const GREECE_NAMES = new Set(["greece", "ελλαδα", "ελλας", "hellas", "hellenic republic", "ελληνικη δημοκρατια"]);
+  const normaliseCountry = (value) => {
+    const text = String(value || "").trim();
+    const key = text.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/\s+/g, " ");
+    return GREECE_NAMES.has(key) ? "GREECE" : text;
+  };
+
   const $ = (selector) => document.querySelector(selector);
   const form = $("#self-form");
   const lodgeSelect = form.elements.lodge;
@@ -73,6 +81,7 @@
 
     const values = Object.fromEntries(COLUMNS.map(([key]) => [key, (form.elements[key].value || "").trim()]));
     if (values.lodge === OTHER_LODGE) values.lodge = lodgeOther.value.trim();
+    values.country = normaliseCountry(values.country);
     for (const key of DATE_FIELDS) values[key] = showDate(values[key]);
 
     const filled = COLUMNS.filter(([key]) => values[key]);
