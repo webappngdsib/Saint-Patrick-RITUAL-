@@ -19,6 +19,9 @@
     closing: "He is recorded as No. {registry} in the Annal of the Order, and let all Sir Knights ever receive him as such.",
     accent: "#00823f",
     nameSize: 34,
+    textScale: 100,
+    emblemScale: 100,
+    signatureScale: 100,
     leftName: "Sir Knight Paul Weldon Johnston, KGC",
     leftOffice: "GRAND COMMANDER",
     rightName: "Sir Knight Christian Amine, KGC",
@@ -409,13 +412,13 @@
   // Officers of Athenian Shamrock Lodge. Names already in the register are spelled the
   // same as in the Grand Officers list, so those members are updated, not added twice.
   const LODGE_OFFICERS = [
-    ["First name", "Last name", "Lodge office", "Saint Patrick Lodge"],
+    ["First name", "Last name", "Lodge office", "Saint Patrick Lodge", "Grand Lodge", "Country of residence"],
     ["Paul Weldon", "Johnston (KGC)", "Knight Commander", "ATHENIAN SHAMROCK LODGE"],
     ["Paul Stephen", "Hollebone", "Priest", "ATHENIAN SHAMROCK LODGE"],
-    ["Ioannis", "Benetatos", "Senior Warden", "ATHENIAN SHAMROCK LODGE"],
-    ["Tony", "Lewis", "Junior Warden", "ATHENIAN SHAMROCK LODGE"],
+    ["Ioannis", "Benetatos", "Senior Warden", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
+    ["Tony", "Lewis", "Junior Warden", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
     ["Simon Edwin", "Polkinghorne (KGC)", "Master of Ceremonies", "ATHENIAN SHAMROCK LODGE"],
-    ["Dimitrios", "Skiadopoulos", "Deacon and Sentinel", "ATHENIAN SHAMROCK LODGE"]
+    ["Dimitrios", "Skiadopoulos", "Deacon and Sentinel", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"]
   ].map((row) => row.join("\t")).join("\n");
 
   function parseRows(text) {
@@ -661,15 +664,29 @@
       view.hidden = !active;
       view.classList.toggle("active", active);
     });
+    fitPaperPreviews();
     if (name === "certificates") refreshCertificatePreview();
     if (name === "builder") renderBuilderPreview();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
 
+  function showScaleOutputs(settings) {
+    $("#text-scale-output").value = `${settings.textScale || 100}%`;
+    $("#emblem-scale-output").value = `${settings.emblemScale || 100}%`;
+    $("#signature-scale-output").value = `${settings.signatureScale || 100}%`;
+  }
+
   function currentSettingsFromForm() {
     const values = Object.fromEntries(new FormData(builderForm).entries());
-    return { ...db.settings, ...values, nameSize: Number(values.nameSize || defaults.nameSize), images: { ...db.settings.images } };
+    return {
+      ...db.settings, ...values,
+      nameSize: Number(values.nameSize || defaults.nameSize),
+      textScale: Number(values.textScale || defaults.textScale),
+      emblemScale: Number(values.emblemScale || defaults.emblemScale),
+      signatureScale: Number(values.signatureScale || defaults.signatureScale),
+      images: { ...db.settings.images }
+    };
   }
 
   function imageFor(key, settings = db.settings) {
@@ -684,7 +701,7 @@
     const opening = escapeHtml(settings.opening).replace(/\n/g, "<br>");
     const admission = escapeHtml(settings.admission);
     const closing = escapeHtml(settings.closing).replace(/\{registry\}/g, escapeHtml(registry));
-    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt">
+    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt;--text-scale:${(Number(settings.textScale) || 100) / 100};--emblem-scale:${(Number(settings.emblemScale) || 100) / 100};--sig-scale:${(Number(settings.signatureScale) || 100) / 100}">
       <img class="cert-watermark" src="${escapeHtml(imageFor("watermark", settings))}" alt="">
       <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
@@ -694,15 +711,29 @@
     </article>`;
   }
 
+  // Previews use the printed A4 layout, scaled down to the width available.
+  const paperPreview = (markup) => `<div class="paper-preview"><div class="paper-scale">${markup}</div></div>`;
+  function fitPaperPreviews() {
+    $$(".paper-preview").forEach((box) => {
+      const page = box.firstElementChild;
+      if (!page || !box.clientWidth) return;
+      const scale = box.clientWidth / page.offsetWidth;
+      page.style.transform = `scale(${scale})`;
+      box.style.height = `${page.offsetHeight * scale}px`;
+    });
+  }
+  window.addEventListener("resize", fitPaperPreviews);
+
   function refreshCertificatePreview() {
     if (!db) return;
     const members = db.members.filter((member) => selected.has(member.id));
     $("#certificate-selection-label").textContent = members.length ? members.map((member) => `${fullName(member)} · ${member.registry}`).join("; ") : "No members selected";
     const preview = $("#certificate-preview");
     preview.innerHTML = members.length
-      ? certificateMarkup(members[0])
+      ? paperPreview(certificateMarkup(members[0]))
       : '<div class="panel empty-state"><span class="empty-icon">☘</span><h3>Select members from the members list</h3><p class="muted">The selected certificate will be previewed here.</p><button id="back-to-members" class="button secondary" type="button">Choose members</button></div>';
     $("#back-to-members")?.addEventListener("click", () => openView("members"));
+    fitPaperPreviews();
   }
 
   $("#print-certificates").addEventListener("click", () => {
@@ -724,6 +755,7 @@
       if (input && typeof value !== "object") input.value = value;
     }
     $("#name-size-output").value = `${db.settings.nameSize} pt`;
+    showScaleOutputs(db.settings);
     $$(".clear-image", builderForm).forEach((button) => button.remove());
     $$("[data-image]", builderForm).forEach((input) => {
       const key = input.dataset.image;
@@ -745,8 +777,10 @@
   function renderBuilderPreview() {
     if (!db || !builderForm) return;
     const settings = currentSettingsFromForm();
-    $("#builder-preview").innerHTML = certificateMarkup({ firstName: "Sample", lastName: "Sir Knight", registry: "12001", lodge: "Athenian Shamrock Lodge", initiationDate: "2026-12-19" }, settings, true);
+    $("#builder-preview").innerHTML = paperPreview(certificateMarkup({ firstName: "Sample", lastName: "Sir Knight", registry: "12001", lodge: "Athenian Shamrock Lodge", initiationDate: "2026-12-19" }, settings, true));
+    fitPaperPreviews();
     $("#name-size-output").value = `${settings.nameSize} pt`;
+    showScaleOutputs(settings);
   }
 
   builderForm.addEventListener("input", renderBuilderPreview);
