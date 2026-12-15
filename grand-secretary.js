@@ -113,6 +113,7 @@
     vaultConfirm.required = !existing;
     $("#vault-submit").textContent = existing ? "Open encrypted register" : "Create encrypted register";
     $("#restore-backup-button").hidden = false;
+    $("#reset-register-button").hidden = !existing;
     vaultPass.value = "";
     vaultConfirm.value = "";
     vaultError.hidden = true;
@@ -185,6 +186,25 @@
     link.click();
     URL.revokeObjectURL(url);
     showToast("Encrypted backup downloaded.");
+  });
+
+  // A register locked with an unknown passphrase cannot be opened. This removes it from
+  // this browser, after two confirmations, so a new register can be set up.
+  $("#reset-register-button").addEventListener("click", () => {
+    const sure = confirm("The register in this browser can only be opened with the passphrase it was created with. Starting a new register permanently deletes the members and certificate design stored in this browser. An encrypted backup file is not affected.\n\nDelete the register in this browser and start a new one?");
+    if (!sure) return;
+    const typed = prompt("To confirm, type DELETE in capital letters:");
+    if (typed !== "DELETE") {
+      if (typed !== null) alert("Nothing was deleted.");
+      return;
+    }
+    localStorage.removeItem(VAULT_KEY);
+    vaultKey = null;
+    vaultRecord = null;
+    db = null;
+    selected.clear();
+    refreshVaultScreen();
+    showToast("Register removed from this browser. Create a new passphrase.");
   });
 
   $("#restore-backup-button").addEventListener("click", () => $("#restore-file").click());
