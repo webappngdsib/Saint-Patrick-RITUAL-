@@ -3,6 +3,9 @@
 
   // Address the "Send by email" button writes to. Leave empty to let the member choose.
   const GRAND_SECRETARY_EMAIL = "";
+  // The Grand Secretary Google Sheet. Details are encrypted in this browser with the
+  // register's form key before they are sent, so only the Grand Secretary can read them.
+  const SHEET_URL = "https://script.google.com/macros/s/AKfycbw1an7u2EJZgloCydz27-MBJqdmsr1b_CUa_5mVWp76dGXDurkMQUjI6hDY6xSWf7UR/exec";
 
   // Same Lodges as the Grand Secretary register: name, year, jurisdiction.
   const SAINT_PATRICK_LODGES = [
@@ -48,6 +51,28 @@
   const lodgeSelect = form.elements.lodge;
   const lodgeOther = form.elements.lodgeOther;
   let message = "";
+  let formKey = null;
+  let onlineValues = null;
+  let sent = false;
+
+  fetch(`${SHEET_URL}?action=formkey&t=${Date.now()}`)
+    .then((response) => response.json())
+    .then((data) => { if (data && data.formKey && data.formKey.jwk) formKey = data.formKey; })
+    .catch(() => {});
+
+  const b64 = (bytes) => {
+    let binary = "";
+    for (const byte of new Uint8Array(bytes)) binary += String.fromCharCode(byte);
+    return btoa(binary);
+  };
+  async function encryptForGrandSecretary(values) {
+    const publicKey = await crypto.subtle.importKey("jwk", formKey.jwk, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["encrypt"]);
+    const aesKey = await crypto.subtle.generateKey({ name: "AES-GCM", length: 256 }, true, ["encrypt"]);
+    const iv = crypto.getRandomValues(new Uint8Array(12));
+    const data = await crypto.subtle.encrypt({ name: "AES-GCM", iv }, aesKey, new TextEncoder().encode(JSON.stringify(values)));
+    const wrapped = await crypto.subtle.encrypt({ name: "RSA-OAEP" }, publicKey, await crypto.subtle.exportKey("raw", aesKey));
+    return JSON.stringify({ v: 1, kid: formKey.kid, key: b64(wrapped), iv: b64(iv), data: b64(data) });
+  }
 
   lodgeSelect.replaceChildren(
     new Option("Choose a Lodge", ""),
@@ -101,6 +126,7 @@
     const values = Object.fromEntries(COLUMNS.map(([key]) => [key, (form.elements[key].value || "").trim()]));
     if (values.lodge === OTHER_LODGE) values.lodge = lodgeOther.value.trim();
     values.country = normaliseCountry(values.country);
+    onlineValues = { ...values };
     for (const key of DATE_FIELDS) values[key] = showDate(values[key]);
 
     const filled = COLUMNS.filter(([key]) => values[key]);
@@ -127,9 +153,41 @@
     $("#send-email").href = `mailto:${GRAND_SECRETARY_EMAIL}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(message)}`;
     $("#send-whatsapp").href = `https://wa.me/?text=${encodeURIComponent(message)}`;
     $("#copy-status").textContent = "";
+    const online = Boolean(formKey) && !sent;
+    $("#send-online-box").hidden = !online;
+    $("#send-other").hidden = !online;
+    $("#send-online").disabled = false;
+    $("#send-online-status").textContent = "";
+    $("#send-intro").textContent = online
+      ? "Check your details, then press Send to the Grand Secretary. They go straight into the membership register."
+      : "Check your details, then send them to the Grand Secretary by email or WhatsApp.";
     $("#details-step").hidden = true;
     $("#send-step").hidden = false;
     window.scrollTo(0, 0);
+  });
+
+  $("#send-online").addEventListener("click", async () => {
+    const button = $("#send-online");
+    const status = $("#send-online-status");
+    button.disabled = true;
+    status.className = "muted small";
+    status.textContent = "Sending…";
+    try {
+      const payload = await encryptForGrandSecretary({ ...onlineValues, sentAt: new Date().toISOString() });
+      const response = await fetch(SHEET_URL, { method: "POST", body: JSON.stringify({ action: "submit", payload }) });
+      const result = await response.json();
+      if (!result.ok) throw new Error(result.error || "The details could not be sent.");
+      sent = true;
+      status.className = "success";
+      status.textContent = "Thank you. Your details were sent to the Grand Secretary and will be added to the membership register.";
+      $("#send-other").hidden = true;
+      $("#send-manual").hidden = true;
+      $("#edit-details").hidden = true;
+    } catch (error) {
+      button.disabled = false;
+      status.className = "error";
+      status.textContent = `${error.message && error.message !== "Failed to fetch" ? error.message : "The details could not be sent."} Please send them by email or WhatsApp below.`;
+    }
   });
 
   $("#copy-details").addEventListener("click", async () => {

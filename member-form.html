@@ -50,9 +50,14 @@
     <section id="send-step" class="panel self-form-card" aria-labelledby="send-title" hidden>
       <p class="eyebrow">Member record</p>
       <h1 id="send-title">Send your details</h1>
-      <p class="muted">Check your details, then send them to the Grand Secretary by email or WhatsApp.</p>
+      <p id="send-intro" class="muted">Check your details, then send them to the Grand Secretary by email or WhatsApp.</p>
       <dl id="review" class="review-list"></dl>
-      <div class="send-actions">
+      <div id="send-online-box" class="send-online" hidden>
+        <button id="send-online" class="button primary" type="button">Send to the Grand Secretary</button>
+        <p id="send-online-status" class="muted small" role="status"></p>
+      </div>
+      <p id="send-other" class="muted small" hidden>Or send them yourself:</p>
+      <div id="send-manual" class="send-actions">
         <a id="send-email" class="button primary" href="#">Send by email</a>
         <a id="send-whatsapp" class="button secondary" href="#" target="_blank" rel="noopener">Send by WhatsApp</a>
         <button id="copy-details" class="button ghost" type="button">Copy details</button>
