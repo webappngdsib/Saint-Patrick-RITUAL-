@@ -75,13 +75,13 @@
   const fullName = (member) => [member.firstName, member.lastName].filter(Boolean).join(" ");
 
   // Fonts for the member's name on the certificate. Font 6 is the default for
-  // everyone. Fonts 7, 13 and 14 are for Grand Masters only: the member must be
+  // everyone. Fonts 13 and 14 are for every member. Font 7 is for Grand Masters only: the member must be
   // ticked as Grand Master, with the masonic body and the date filled in.
   const NAME_FONTS = [
     { id: "cinzel-decorative", label: "6 · Cinzel Decorative (default)", family: "'Cinzel Decorative'", stack: "'Cinzel Decorative', Cinzel, Georgia, serif", upper: true, gm: false },
     { id: "uncial", label: "7 · Uncial Antiqua · Grand Master", family: "'Uncial Antiqua'", stack: "'Uncial Antiqua', Georgia, serif", upper: true, gm: true },
-    { id: "grenze", label: "13 · Grenze Gotisch · Grand Master", family: "'Grenze Gotisch'", stack: "'Grenze Gotisch', Georgia, serif", upper: false, gm: true },
-    { id: "unifraktur", label: "14 · UnifrakturCook · Grand Master", family: "'UnifrakturCook'", stack: "'UnifrakturCook', Georgia, serif", upper: false, gm: true },
+    { id: "grenze", label: "13 · Grenze Gotisch", family: "'Grenze Gotisch'", stack: "'Grenze Gotisch', Georgia, serif", upper: false, gm: false },
+    { id: "unifraktur", label: "14 · UnifrakturCook", family: "'UnifrakturCook'", stack: "'UnifrakturCook', Georgia, serif", upper: false, gm: false },
   ];
   const DEFAULT_NAME_FONT = NAME_FONTS[0];
   const isGrandMaster = (member) => Boolean(member && member.grandMaster === "yes" && member.grandMasterBody && member.grandMasterYear);
