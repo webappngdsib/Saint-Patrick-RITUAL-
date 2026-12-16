@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="grand-secretary.css?v=20">
-  <script defer src="member-form.js?v=20"></script>
+  <link rel="stylesheet" href="grand-secretary.css?v=26">
+  <script defer src="member-form.js?v=21"></script>
 </head>
 <body class="self-form-page">
   <header class="topbar">
@@ -71,6 +71,7 @@
         </fieldset>
         <p id="form-error" class="error" role="alert" hidden></p>
         <div class="dialog-actions"><button class="button primary big" type="submit">Review my details →</button></div>
+        <p class="muted small step-note">Step 1 of 2. Nothing is sent yet: in the next step press <strong>Send to the Grand Secretary</strong>.</p>
       </form>
       <p class="privacy-line">🔒 Your details are encrypted on this phone before they are sent. Only the Grand Secretary can read them.</p>
     </section>
@@ -78,12 +79,14 @@
     <section id="send-step" class="panel self-form-card" aria-labelledby="send-title" hidden>
       <p class="eyebrow"><span class="page-id" title="Page ID">MF-02</span> Member record</p>
       <h1 id="send-title">Send your details</h1>
+      <p id="not-sent-yet" class="not-sent-yet" role="alert">Step 2 of 2 · Your details are <strong>not sent yet</strong>.</p>
       <p id="send-intro" class="muted">Check your details, then send them to the Grand Secretary by email or WhatsApp.</p>
-      <dl id="review" class="review-list"></dl>
       <div id="send-online-box" class="send-online" hidden>
-        <button id="send-online" class="button primary" type="button">Send to the Grand Secretary</button>
+        <button id="send-online" class="button primary big" type="button">Send to the Grand Secretary ✓</button>
         <p id="send-online-status" class="muted small" role="status"></p>
       </div>
+      <h2 class="review-title">Your details</h2>
+      <dl id="review" class="review-list"></dl>
       <p id="send-other" class="muted small" hidden>Or send them yourself:</p>
       <div id="send-manual" class="send-actions">
         <a id="send-email" class="button primary" href="#">Send by email</a>

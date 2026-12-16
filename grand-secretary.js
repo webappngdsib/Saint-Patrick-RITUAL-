@@ -183,6 +183,7 @@
     const status = $("#sync-status");
     status.dataset.sync = kind;
     status.textContent = text;
+    showFormsBanner();
   }
 
   async function syncFetch(query, body) {
@@ -384,12 +385,58 @@
       const pair = await crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["encrypt", "decrypt"]);
       db.formKeys = [{ kid: crypto.randomUUID(), publicJwk: await crypto.subtle.exportKey("jwk", pair.publicKey), privateJwk: await crypto.subtle.exportKey("jwk", pair.privateKey), createdAt: new Date().toISOString() }];
       await saveState();
+      // Publish the new key only once the register holding its private half is safely online,
+      // otherwise forms could be locked with a key that exists on no computer.
+      if (!(await waitForPush())) return false;
     }
     if (!server.formKey || !db.formKeys.some((key) => key.kid === server.formKey.kid)) {
       const newest = db.formKeys[db.formKeys.length - 1];
       await syncFetch(null, { action: "setFormKey", token: syncToken, formKey: { kid: newest.kid, jwk: newest.publicJwk } });
     }
     return true;
+  }
+
+  async function waitForPush() {
+    for (let i = 0; i < 100 && syncPushing; i += 1) await new Promise((resolve) => setTimeout(resolve, 200));
+    if (readSync().dirty) await pushSync();
+    return !readSync().dirty;
+  }
+
+  // What the last check of the Google Sheet found, shown on the Members list.
+  var formReport = null; // var: setSyncStatus can run before this line on page load
+  function showFormsBanner() {
+    const box = $("#forms-banner");
+    if (!box) return;
+    const text = $("#forms-banner-text");
+    box.hidden = !db;
+    box.classList.remove("warn", "good");
+    if (!db) return;
+    $("#forms-check").hidden = !syncUrl();
+    if (!syncUrl()) {
+      box.classList.add("warn");
+      text.textContent = "Member forms (QR code and WhatsApp link) reach this register only through the Google Sheet. Online sync is off on this device: press Online sync above and set it up, then the forms arrive here by themselves.";
+      return;
+    }
+    if (!formReport) { text.textContent = "Member forms: checking the Google Sheet…"; return; }
+    const time = new Date(formReport.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
+    if (formReport.error) {
+      box.classList.add("warn");
+      text.textContent = `Member forms: the Google Sheet could not be checked at ${time} (${formReport.error}). Press Check member forms to try again.`;
+      return;
+    }
+    const parts = [];
+    if (formReport.added) parts.push(`${formReport.added} new member${formReport.added === 1 ? "" : "s"} added`);
+    if (formReport.updated) parts.push(`${formReport.updated} member${formReport.updated === 1 ? "" : "s"} updated`);
+    if (formReport.names.length) parts[parts.length - 1] += ` (${formReport.names.join(", ")}) with a green star ★`;
+    if (formReport.damaged) parts.push(`${formReport.damaged} damaged form${formReport.damaged === 1 ? " was" : "s were"} removed`);
+    let message = `Member forms checked at ${time}: ${parts.length ? parts.join(", ") + "." : formReport.locked ? "" : "no new forms are waiting."}`;
+    if (formReport.locked) {
+      box.classList.add("warn");
+      message = `${message.trimEnd()} ${formReport.locked} form${formReport.locked === 1 ? " is" : "s are"} waiting that this device cannot open yet: ${formReport.locked === 1 ? "it was" : "they were"} locked with the form key of another computer or phone. Open the register on the device where you first set up the online sync, press Sync now there, then press Check member forms here.`;
+    } else if (formReport.added || formReport.updated) {
+      box.classList.add("good");
+    }
+    text.textContent = message;
   }
 
   async function openSubmission(payload) {
@@ -441,45 +488,53 @@
     importingForms = true;
     try {
       const result = await syncFetch("action=submissions");
-      if (!result.ok || !result.submissions?.length) return;
+      if (!result.ok) throw new Error(result.error || "the Google Sheet did not answer");
       const done = [];
       const names = [];
       let added = 0;
       let updated = 0;
-      for (const submission of result.submissions) {
+      let locked = 0;
+      let damaged = 0;
+      for (const submission of result.submissions || []) {
         const opened = await openSubmission(submission.payload);
-        if (opened.keep) continue;
+        if (opened.keep) { locked += 1; continue; }
         done.push(submission.id);
-        if (opened.drop) continue;
-        const outcome = applyFormRecord(opened.record, submission.receivedAt);
+        const outcome = opened.drop ? null : applyFormRecord(opened.record, submission.receivedAt);
         if (outcome === "added") added += 1;
         if (outcome === "updated") updated += 1;
-        if (outcome) names.push(fullName(opened.record));
+        if (outcome) names.push(fullName(opened.record)); else damaged += 1;
       }
-      if (!done.length) return;
       if (added || updated) {
         await saveState();
         refreshMemberTable();
         refreshCertificatePreview();
+        // Remove the forms from the Google Sheet only once the register holding them is online.
+        if (!(await waitForPush())) throw new Error("the register with the new members could not be saved online yet");
       }
-      await syncFetch(null, { action: "ack", token: syncToken, ids: done });
+      if (done.length) await syncFetch(null, { action: "ack", token: syncToken, ids: done });
+      formReport = { at: Date.now(), added, updated, locked, damaged, names };
       if (added || updated) showToast(`Member form: ${[added && `${added} new member${added === 1 ? "" : "s"}`, updated && `${updated} updated`].filter(Boolean).join(", ")} (${names.join(", ")}).`);
-    } catch {
-      /* tried again at the next sync */
+    } catch (error) {
+      formReport = { at: Date.now(), error: error.message && error.message !== "Failed to fetch" ? error.message : "no connection" };
     } finally {
       importingForms = false;
+      showFormsBanner();
     }
   }
 
   async function afterSyncReady() {
     try {
       if (await ensureFormKey()) await importFormSubmissions();
-    } catch { /* offline: tried again later */ }
+      else if (formScriptState === "outdated") { formReport = { at: Date.now(), error: "the Google Sheet script is an older version" }; showFormsBanner(); }
+    } catch (error) {
+      formReport = { at: Date.now(), error: error.message && error.message !== "Failed to fetch" ? error.message : "no connection" };
+      showFormsBanner();
+    }
   }
 
-  async function checkRemote() {
+  async function checkRemote(manual = false) {
     if (!db || !syncUrl() || !syncToken || syncPushing) return;
-    if (readSync().dirty) return pushSync();
+    if (readSync().dirty) { await pushSync(); if (manual) await afterSyncReady(); return; }
     try {
       const meta = await syncFetch("meta=1");
       if (meta.ok && meta.version > (readSync().version || 0)) {
@@ -487,7 +542,7 @@
         showToast("Register updated with changes from another computer.");
       }
       setSyncStatus("ok");
-      afterSyncReady();
+      if (manual) await afterSyncReady(); else afterSyncReady();
     } catch (error) {
       setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
     }
@@ -560,9 +615,19 @@
     $("#sync-off").hidden = false;
     $("#sync-copy-setup").hidden = false;
   });
-  $("#sync-now").addEventListener("click", async () => {
-    if (readSync().dirty) await pushSync();
-    else await checkRemote();
+  $("#sync-now").addEventListener("click", () => checkRemote(true));
+  $("#forms-check").addEventListener("click", async () => {
+    const button = $("#forms-check");
+    button.disabled = true;
+    formReport = null;
+    showFormsBanner();
+    try {
+      if (!syncToken) await syncAfterUnlock(sessionPassphrase);
+      else await checkRemote(true);
+      if (!formReport) await afterSyncReady();
+    } finally {
+      button.disabled = false;
+    }
   });
   $("#sync-off").addEventListener("click", () => {
     localStorage.removeItem(SYNC_KEY);
@@ -661,6 +726,7 @@
     $("#sync-button").hidden = false;
     $("#passphrase-button").hidden = false;
     if (!syncUrl()) setSyncStatus("off");
+    showFormsBanner();
     $("#lock-button").hidden = false;
     $("#vault-state").textContent = "Encrypted local register unlocked";
     hydrateBuilder();
