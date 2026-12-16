@@ -60,10 +60,18 @@
   let onlineValues = null;
   let sent = false;
 
-  fetch(`${SHEET_URL}?action=formkey&t=${Date.now()}`)
+  // The form key lets the details go straight to the Grand Secretary. It is fetched when the
+  // page opens and fetched again at Review if the first try failed (slow or no connection).
+  const loadFormKey = () => fetch(`${SHEET_URL}?action=formkey&t=${Date.now()}`)
     .then((response) => response.json())
     .then((data) => { if (data && data.formKey && data.formKey.jwk) formKey = data.formKey; })
     .catch(() => {});
+  let keyLoading = loadFormKey();
+
+  // Leaving the page before pressing Send would lose the details.
+  window.addEventListener("beforeunload", (event) => {
+    if (!$("#send-step").hidden && !sent) { event.preventDefault(); event.returnValue = ""; }
+  });
 
   const b64 = (bytes) => {
     let binary = "";
@@ -130,8 +138,12 @@
   const showDate = (value) => (value ? value.split("-").reverse().join("/") : "");
   const csvCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
 
-  form.addEventListener("submit", (event) => {
+  form.addEventListener("submit", async (event) => {
     event.preventDefault();
+    if (!formKey) {
+      keyLoading = loadFormKey();
+      await Promise.race([keyLoading, new Promise((resolve) => setTimeout(resolve, 8000))]);
+    }
     const error = $("#form-error");
     form.querySelectorAll(".invalid").forEach((element) => element.classList.remove("invalid"));
     const fail = (text, element) => {
@@ -210,6 +222,9 @@
       const result = await response.json();
       if (!result.ok) throw new Error(result.error || "The details could not be sent.");
       sent = true;
+      $("#not-sent-yet").className = "sent-done";
+      $("#not-sent-yet").innerHTML = "✓ Sent. Your details are with the Grand Secretary.";
+      button.hidden = true;
       status.className = "success";
       status.textContent = "Thank you. Your details were sent to the Grand Secretary and will be added to the membership register.";
       $("#send-other").hidden = true;
