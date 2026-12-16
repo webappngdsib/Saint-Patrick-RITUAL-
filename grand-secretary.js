@@ -1641,3 +1641,9 @@
 
   refreshVaultScreen();
 })();
+
+document.querySelectorAll(".page-back").forEach((btn) => btn.addEventListener("click", () => {
+  const ref = document.referrer;
+  if (history.length > 1 && ref && new URL(ref).origin === location.origin) history.back();
+  else location.href = "./index.html";
+}));
