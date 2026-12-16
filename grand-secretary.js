@@ -213,8 +213,11 @@
       used.add(member.registry);
     }
     const localSettings = (local.settingsUpdatedAt || 0) > (remote.settingsUpdatedAt || 0);
+    const formKeys = [...(remote.formKeys || [])];
+    for (const key of local.formKeys || []) if (!formKeys.some((entry) => entry.kid === key.kid)) formKeys.push(key);
     return {
       ...remote,
+      formKeys,
       members,
       deleted: [...deleted],
       settings: localSettings ? local.settings : remote.settings,
@@ -223,6 +226,11 @@
   }
 
   async function syncAfterUnlock(passphrase) {
+    await syncAfterUnlockInner(passphrase);
+    if (syncToken) afterSyncReady();
+  }
+
+  async function syncAfterUnlockInner(passphrase) {
     sessionPassphrase = passphrase;
     if (!syncUrl()) return setSyncStatus("off");
     setSyncStatus("busy");
@@ -316,6 +324,118 @@
     }
   }
 
+
+  // ---- Member forms (QR code) arriving through the Google Sheet ----
+  // The register keeps a key pair: the public half goes to the sheet so the member form
+  // can encrypt, the private half stays inside the encrypted register.
+  const FORM_FIELDS = ["firstName", "lastName", "grandLodge", "email", "phone", "city", "country", "lodge", "initiationDate", "lodgeOffice", "lodgeOfficeDate", "grandLodgeOffice", "grandLodgeOfficeDate"];
+  const FORM_DATES = new Set(["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"]);
+  let formScriptState = "unknown";
+  let importingForms = false;
+
+  function showFormStatus() {
+    const box = $("#form-status");
+    if (!box) return;
+    box.textContent = !syncUrl() ? ""
+      : formScriptState === "outdated" ? "Member forms: the Google Sheet script is an older version. Paste the new script and deploy a New version (see How to set up) so forms from the QR code arrive here by themselves."
+      : formScriptState === "ready" ? "Member forms: forms sent from the QR code arrive here by themselves and the member gets a green star ★."
+      : "";
+  }
+
+  async function ensureFormKey() {
+    if (!db || !syncUrl() || !syncToken) return false;
+    const server = await syncFetch("action=formkey");
+    if (!server.scriptVersion) { formScriptState = "outdated"; showFormStatus(); return false; }
+    formScriptState = "ready";
+    showFormStatus();
+    if (!db.formKeys?.length) {
+      const pair = await crypto.subtle.generateKey({ name: "RSA-OAEP", modulusLength: 2048, publicExponent: new Uint8Array([1, 0, 1]), hash: "SHA-256" }, true, ["encrypt", "decrypt"]);
+      db.formKeys = [{ kid: crypto.randomUUID(), publicJwk: await crypto.subtle.exportKey("jwk", pair.publicKey), privateJwk: await crypto.subtle.exportKey("jwk", pair.privateKey), createdAt: new Date().toISOString() }];
+      await saveState();
+    }
+    if (!server.formKey || !db.formKeys.some((key) => key.kid === server.formKey.kid)) {
+      const newest = db.formKeys[db.formKeys.length - 1];
+      await syncFetch(null, { action: "setFormKey", token: syncToken, formKey: { kid: newest.kid, jwk: newest.publicJwk } });
+    }
+    return true;
+  }
+
+  async function openSubmission(payload) {
+    let packet;
+    try { packet = JSON.parse(payload); } catch { return { drop: true }; }
+    const key = (db.formKeys || []).find((entry) => entry.kid === packet.kid);
+    if (!key) return { keep: true };
+    try {
+      const privateKey = await crypto.subtle.importKey("jwk", key.privateJwk, { name: "RSA-OAEP", hash: "SHA-256" }, false, ["decrypt"]);
+      const raw = await crypto.subtle.decrypt({ name: "RSA-OAEP" }, privateKey, fromB64(packet.key));
+      const aesKey = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+      const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(packet.iv) }, aesKey, fromB64(packet.data));
+      return { record: JSON.parse(dec.decode(clear)) };
+    } catch {
+      return { drop: true };
+    }
+  }
+
+  function applyFormRecord(raw, receivedAt) {
+    const values = {};
+    for (const field of FORM_FIELDS) {
+      let value = String(raw?.[field] ?? "").trim().slice(0, 160);
+      if (FORM_DATES.has(field) && value && !/^\d{4}-\d{2}-\d{2}$/.test(value)) value = "";
+      if (value) values[field] = value;
+    }
+    if (!values.firstName || !values.lastName) return null;
+    if (values.country) values.country = normaliseCountry(values.country);
+    const name = fullName(values).toLocaleLowerCase();
+    const member = db.members.find((entry) => fullName(entry).toLocaleLowerCase() === name);
+    if (member) {
+      Object.assign(member, values, { viaForm: true, formReceivedAt: receivedAt });
+      return "updated";
+    }
+    db.members.push({ id: crypto.randomUUID(), registry: nextRegistryNumber(), ...values, viaForm: true, formReceivedAt: receivedAt });
+    return "added";
+  }
+
+  async function importFormSubmissions() {
+    if (!db || !syncUrl() || !syncToken || importingForms || formScriptState !== "ready") return;
+    importingForms = true;
+    try {
+      const result = await syncFetch("action=submissions");
+      if (!result.ok || !result.submissions?.length) return;
+      const done = [];
+      const names = [];
+      let added = 0;
+      let updated = 0;
+      for (const submission of result.submissions) {
+        const opened = await openSubmission(submission.payload);
+        if (opened.keep) continue;
+        done.push(submission.id);
+        if (opened.drop) continue;
+        const outcome = applyFormRecord(opened.record, submission.receivedAt);
+        if (outcome === "added") added += 1;
+        if (outcome === "updated") updated += 1;
+        if (outcome) names.push(fullName(opened.record));
+      }
+      if (!done.length) return;
+      if (added || updated) {
+        await saveState();
+        refreshMemberTable();
+        refreshCertificatePreview();
+      }
+      await syncFetch(null, { action: "ack", token: syncToken, ids: done });
+      if (added || updated) showToast(`Member form: ${[added && `${added} new member${added === 1 ? "" : "s"}`, updated && `${updated} updated`].filter(Boolean).join(", ")} (${names.join(", ")}).`);
+    } catch {
+      /* tried again at the next sync */
+    } finally {
+      importingForms = false;
+    }
+  }
+
+  async function afterSyncReady() {
+    try {
+      if (await ensureFormKey()) await importFormSubmissions();
+    } catch { /* offline: tried again later */ }
+  }
+
   async function checkRemote() {
     if (!db || !syncUrl() || !syncToken || syncPushing) return;
     if (readSync().dirty) return pushSync();
@@ -326,6 +446,7 @@
         showToast("Register updated with changes from another computer.");
       }
       setSyncStatus("ok");
+      afterSyncReady();
     } catch (error) {
       setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
     }
@@ -362,6 +483,7 @@
     $("#sync-now").hidden = !db || !syncUrl();
     $("#sync-off").hidden = !syncUrl();
     $("#sync-copy-setup").hidden = !syncUrl();
+    showFormStatus();
     syncDialog.showModal();
   }
   $("#sync-button").addEventListener("click", openSyncDialog);
@@ -576,6 +698,7 @@
     enterApp(opened.state, opened.key, remote.record);
     setSyncStatus("ok");
     showToast("Online register opened on this computer.");
+    afterSyncReady();
     return true;
   }
 
@@ -1054,7 +1177,7 @@
       const row = document.createElement("tr");
       row.innerHTML = `<td><input type="checkbox" aria-label="Select ${escapeHtml(fullName(member))}" data-select-member="${escapeHtml(member.id)}" ${selected.has(member.id) ? "checked" : ""}></td>
         <td><span class="registry-chip">${escapeHtml(member.registry)}</span></td>
-        <td class="member-cell"><strong>${escapeHtml(fullName(member))}</strong><small>${escapeHtml(member.email || "")}</small></td>
+        <td class="member-cell"><strong>${escapeHtml(fullName(member))}${member.viaForm ? `<span class="form-star" title="Registered by the member with the QR code form${member.formReceivedAt ? ` on ${escapeHtml(formatDate(member.formReceivedAt.slice(0, 10)))}` : ""}" aria-label="Registered with the QR code form">★</span>` : ""}</strong><small>${escapeHtml(member.email || "")}</small></td>
         <td>${escapeHtml(member.lodge)}</td><td>${escapeHtml(member.grandLodge)}</td><td>${escapeHtml([member.city, member.country].filter(Boolean).join(", "))}</td>
         <td>${escapeHtml(formatDate(member.initiationDate))}</td><td class="office-lines">${member.lodgeOffice ? `${escapeHtml(member.lodgeOffice)}${member.lodgeOfficeDate ? ` · ${escapeHtml(member.lodgeOfficeDate.slice(0, 4))}` : ""}` : "—"}<br>${member.grandLodgeOffice ? `${escapeHtml(member.grandLodgeOffice)}${member.grandLodgeOfficeDate ? ` · ${escapeHtml(member.grandLodgeOfficeDate.slice(0, 4))}` : ""}` : ""}</td>
         <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button" type="button" title="Send the member form" aria-label="Send the member form to ${escapeHtml(fullName(member))}" data-send="${escapeHtml(member.id)}">✉</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(fullName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;

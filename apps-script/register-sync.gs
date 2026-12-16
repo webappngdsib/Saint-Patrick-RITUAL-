@@ -8,13 +8,32 @@
  *
  * The register arrives already encrypted with the Grand Secretary's
  * passphrase. This script only stores it; it cannot read the members.
+ *
+ * Members who fill in the member form (QR code) send their details here,
+ * encrypted with the register's form key, so only the Grand Secretary's
+ * register can read them. They wait in "Form submissions" until the
+ * register takes them in.
+ *
+ * After pasting a newer version of this file: Deploy > Manage deployments >
+ * edit (pencil) > Version: New version > Deploy. The address stays the same.
  */
 
 var DATA_SHEET = "Encrypted register";
 var LOG_SHEET = "Sync log";
 var CHUNK = 40000; // a Google Sheets cell holds at most 50,000 characters
+var FORM_SHEET = "Form submissions";
+var MAX_PENDING = 500;
+var SCRIPT_VERSION = 2;
 
 function doGet(e) {
+  var action = e && e.parameter && e.parameter.action;
+  if (action === "formkey") {
+    var key = PropertiesService.getScriptProperties().getProperty("formKey");
+    return json_({ ok: true, scriptVersion: SCRIPT_VERSION, formKey: key ? JSON.parse(key) : null });
+  }
+  if (action === "submissions") {
+    return json_({ ok: true, scriptVersion: SCRIPT_VERSION, submissions: readSubmissions_() });
+  }
   var state = readState_();
   if (e && e.parameter && e.parameter.meta) {
     return json_({ ok: true, version: state.version, updatedAt: state.updatedAt });
@@ -27,11 +46,21 @@ function doPost(e) {
   lock.waitLock(30000);
   try {
     var body = JSON.parse(e.postData.contents);
-    if (body.action !== "save") return json_({ ok: false, error: "Unknown action." });
     var props = PropertiesService.getScriptProperties();
     var version = Number(props.getProperty("version") || 0);
     var tokenHash = props.getProperty("tokenHash");
     var hash = hash_(String(body.token || ""));
+    if (body.action === "submit") return submit_(body);
+    if (body.action === "setFormKey" || body.action === "ack") {
+      if (!tokenHash || tokenHash !== hash) return json_({ ok: false, forbidden: true, error: "Only the Grand Secretary register can do this." });
+      if (body.action === "setFormKey") {
+        if (!body.formKey || !body.formKey.kid || !body.formKey.jwk) return json_({ ok: false, error: "Missing form key." });
+        props.setProperty("formKey", JSON.stringify({ kid: String(body.formKey.kid), jwk: body.formKey.jwk }));
+        return json_({ ok: true });
+      }
+      return json_({ ok: true, removed: removeSubmissions_(body.ids || []) });
+    }
+    if (body.action !== "save") return json_({ ok: false, error: "Unknown action." });
     // Only a register opened with the same passphrase may replace the online one.
     if (tokenHash && tokenHash !== hash) return json_({ ok: false, forbidden: true, error: "The online register was saved with a different passphrase." });
     // The page must have the newest online version before it saves over it.
@@ -50,6 +79,49 @@ function doPost(e) {
   } finally {
     lock.releaseLock();
   }
+}
+
+// A member form arrives encrypted; it is kept until the register takes it in.
+function submit_(body) {
+  var payload = String(body.payload || "");
+  if (!payload || payload.length > 20000) return json_({ ok: false, error: "The form could not be read." });
+  var sheet = formSheet_();
+  if (sheet.getLastRow() - 1 >= MAX_PENDING) return json_({ ok: false, error: "Too many forms are waiting. Please send your details to the Grand Secretary by email." });
+  var id = Utilities.getUuid();
+  sheet.appendRow([id, new Date().toISOString(), "#" + payload]);
+  return json_({ ok: true, id: id });
+}
+
+function readSubmissions_() {
+  var sheet = formSheet_();
+  var last = sheet.getLastRow();
+  if (last < 2) return [];
+  return sheet.getRange(2, 1, last - 1, 3).getValues()
+    .filter(function (row) { return row[0]; })
+    .map(function (row) { return { id: String(row[0]), receivedAt: String(row[1]), payload: String(row[2]).slice(1) }; });
+}
+
+function removeSubmissions_(ids) {
+  var wanted = {};
+  ids.forEach(function (id) { wanted[String(id)] = true; });
+  var sheet = formSheet_();
+  var removed = 0;
+  for (var row = sheet.getLastRow(); row >= 2; row--) {
+    if (wanted[String(sheet.getRange(row, 1).getValue())]) { sheet.deleteRow(row); removed++; }
+  }
+  return removed;
+}
+
+function formSheet_() {
+  var book = SpreadsheetApp.getActiveSpreadsheet();
+  var sheet = book.getSheetByName(FORM_SHEET);
+  if (!sheet) {
+    sheet = book.insertSheet(FORM_SHEET);
+    sheet.appendRow(["Form", "Received at", "Encrypted member details (read by the Grand Secretary page)"]);
+    sheet.setFrozenRows(1);
+    sheet.getRange("C:C").setNumberFormat("@");
+  }
+  return sheet;
 }
 
 /** Run this from the Apps Script editor only to empty the online register. */
