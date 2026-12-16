@@ -411,6 +411,13 @@
     $("#sync-copy-setup").hidden = true;
     if (!db) refreshVaultScreen();
   });
+  $("#sync-copy-known").addEventListener("click", () => {
+    copyText($("#sync-known-url").textContent.trim(), $("#sync-status"), "Address copied. USE IT WITH MIND.");
+  });
+  $("#sync-use-known").addEventListener("click", () => {
+    $("#sync-url").value = $("#sync-known-url").textContent.trim();
+    $("#sync-form").requestSubmit();
+  });
   $("#sync-copy-setup").addEventListener("click", () => {
     const link = `${location.origin}${location.pathname}#sync=${encodeURIComponent(syncUrl())}`;
     copyText(link, $("#sync-status"), "Link copied. Open it on the other computer once; it remembers the online register.");
