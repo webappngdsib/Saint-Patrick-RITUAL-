@@ -34,8 +34,13 @@
     ["lodgeOffice", "Lodge office"],
     ["lodgeOfficeDate", "Date appointed to Lodge office"],
     ["grandLodgeOffice", "Grand Lodge office of Saint Patrick"],
-    ["grandLodgeOfficeDate", "Date appointed to Grand Lodge office of Saint Patrick"]
+    ["grandLodgeOfficeDate", "Date appointed to Grand Lodge office of Saint Patrick"],
+    ["grandMaster", "Top rank (Grand Master) in a masonic body"],
+    ["grandMasterTitle", "Title of the top rank"],
+    ["grandMasterBody", "Masonic body of the top rank"],
+    ["grandMasterYear", "First year of the term"]
   ];
+  const GM_FIELDS = ["grandMasterTitle", "grandMasterBody", "grandMasterYear"];
   const DATE_FIELDS = new Set(["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"]);
 
   // Greece in any spelling (Ελλάδα, Ελλάς, Hellas, greece...) is saved as GREECE.
@@ -87,6 +92,18 @@
     if (other) lodgeOther.focus();
   });
 
+  // Top rank: the three details are asked only when the member answers Yes.
+  function showTopRank() {
+    const yes = form.elements.grandMaster.value === "yes";
+    $("#gm-fields").hidden = !yes;
+    for (const key of GM_FIELDS) form.elements[key].required = yes;
+  }
+  for (const radio of form.querySelectorAll('[name="grandMaster"]')) radio.addEventListener("change", () => {
+    showTopRank();
+    if (form.elements.grandMaster.value === "yes") form.elements.grandMasterTitle.focus();
+  });
+  form.elements.grandMasterYear.addEventListener("input", (event) => { event.target.value = event.target.value.replace(/\D/g, "").slice(0, 4); });
+
   // A personal link from the Grand Secretary carries the member's saved details, so he
   // only checks and completes them (e.g. member-form.html?firstName=Ioannis&lastName=...).
   const params = new URLSearchParams(location.search);
@@ -100,10 +117,13 @@
         lodgeSelect.dispatchEvent(new Event("change"));
         lodgeOther.value = value;
       }
+    } else if (key === "grandMaster") {
+      if (value === "yes" || value === "no") form.elements.grandMaster.value = value;
     } else if (!DATE_FIELDS.has(key) || /^\d{4}-\d{2}-\d{2}$/.test(value)) {
       form.elements[key].value = value;
     }
   }
+  showTopRank();
   if (params.get("firstName")) $("#form-title").textContent = `Your details, ${params.get("firstName").trim().slice(0, 80)}`;
 
   // 2026-12-19 -> 19/12/2026, the form the import box also reads.
@@ -113,21 +133,33 @@
   form.addEventListener("submit", (event) => {
     event.preventDefault();
     const error = $("#form-error");
-    const missing = [...form.querySelectorAll("[required]")].filter((input) => !input.closest("[hidden]") && !input.value.trim());
-    const badEmail = form.elements.email.value && !form.elements.email.checkValidity();
-    if (missing.length || badEmail) {
-      error.textContent = missing.length ? "Please fill in all the fields marked *." : "Please check your email address.";
+    form.querySelectorAll(".invalid").forEach((element) => element.classList.remove("invalid"));
+    const fail = (text, element) => {
+      error.textContent = text;
       error.hidden = false;
-      (missing[0] || form.elements.email).focus();
-      return;
+      (element.closest("label") || element.closest(".form-section")).classList.add("invalid");
+      element.scrollIntoView({ block: "center", behavior: "smooth" });
+      element.focus({ preventScroll: true });
+    };
+    const missing = [...form.querySelectorAll("input[required], select[required]")].filter((input) => !input.closest("[hidden]") && !input.value.trim());
+    if (missing.length) return fail("Please fill in all the fields marked *.", missing[0]);
+    if (form.elements.email.value && !form.elements.email.checkValidity()) return fail("Please check your email address.", form.elements.email);
+    if (!form.elements.grandMaster.value) return fail("Please answer the question about the top rank: Yes or No.", form.querySelector('[name="grandMaster"]'));
+    if (form.elements.grandMaster.value === "yes") {
+      const year = Number(form.elements.grandMasterYear.value);
+      if (!/^\d{4}$/.test(form.elements.grandMasterYear.value) || year < 1717 || year > new Date().getFullYear()) {
+        return fail(`Please write the first year of your term with four digits, e.g. 2019.`, form.elements.grandMasterYear);
+      }
     }
     error.hidden = true;
 
     const values = Object.fromEntries(COLUMNS.map(([key]) => [key, (form.elements[key].value || "").trim()]));
     if (values.lodge === OTHER_LODGE) values.lodge = lodgeOther.value.trim();
     values.country = normaliseCountry(values.country);
+    if (values.grandMaster !== "yes") for (const key of GM_FIELDS) values[key] = "";
     onlineValues = { ...values };
     for (const key of DATE_FIELDS) values[key] = showDate(values[key]);
+    values.grandMaster = values.grandMaster === "yes" ? "Yes" : "No";
 
     const filled = COLUMNS.filter(([key]) => values[key]);
     $("#review").replaceChildren(...filled.flatMap(([key, label]) => {
