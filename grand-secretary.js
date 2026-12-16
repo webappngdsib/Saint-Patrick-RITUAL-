@@ -536,6 +536,9 @@
   $("#sync-copy-known").addEventListener("click", () => {
     copyText($("#sync-known-url").textContent.trim(), $("#sync-status"), "Address copied. USE IT WITH MIND.");
   });
+  $("#mind-copy").addEventListener("click", () => {
+    copyText($("#mind-url").textContent.trim(), $("#mind-status"), "Address copied. USE IT WITH MIND.");
+  });
   $("#sync-use-known").addEventListener("click", () => {
     $("#sync-url").value = $("#sync-known-url").textContent.trim();
     $("#sync-form").requestSubmit();
