@@ -222,15 +222,19 @@
     if (!syncUrl()) return setSyncStatus("off");
     setSyncStatus("busy");
     try {
-      syncToken = await deriveSyncToken(passphrase);
+      syncToken = db?.syncToken || await deriveSyncToken(passphrase);
       const remote = await syncFetch("full=1");
       if (!remote.ok) throw Object.assign(new Error(remote.error || "The Google Sheet did not answer."), { sync: "error" });
       const local = readSync();
       if (!remote.version || !remote.record) {
         writeSync({ version: 0, dirty: true });
+        if (db.syncToken !== syncToken) { db.syncToken = syncToken; await sealState(db); }
         return pushSync();
       }
-      if (remote.version === local.version && remote.record.salt === vaultRecord?.salt) return local.dirty ? pushSync() : setSyncStatus("ok");
+      if (remote.version === local.version && remote.record.salt === vaultRecord?.salt) {
+        if (!db.syncToken) db.syncToken = syncToken;
+        return local.dirty ? pushSync() : setSyncStatus("ok");
+      }
       let opened;
       try {
         opened = await openState(remote.record, passphrase);
@@ -241,6 +245,8 @@
       const neverSynced = local.version === undefined || local.salt !== remote.record.salt;
       const keepLocal = neverSynced ? db.members.length > 0 : Boolean(local.dirty);
       const next = keepLocal ? mergeStates(opened.state, db) : opened.state;
+      syncToken = opened.state.syncToken || syncToken;
+      next.syncToken = syncToken;
       localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
       writeSync({ version: remote.version, salt: remote.record.salt, dirty: false });
       enterApp(next, opened.key, remote.record);
@@ -261,7 +267,7 @@
   async function pullSync(mergeLocal) {
     const remote = await syncFetch("full=1");
     if (!remote.ok || !remote.record) throw new Error(remote.error || "The online register is empty.");
-    if (remote.record.salt !== vaultRecord?.salt) throw Object.assign(new Error("The online register was replaced by a different register. Lock the register and open it again."), { sync: "error" });
+    if (remote.record.salt !== vaultRecord?.salt) throw Object.assign(new Error("The passphrase was changed on another computer. Lock the register and open it with the new passphrase."), { sync: "error" });
     const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(remote.record.iv) }, vaultKey, fromB64(remote.record.ciphertext));
     const state = JSON.parse(dec.decode(clear));
     const next = mergeLocal ? mergeStates(state, db) : state;
@@ -417,9 +423,9 @@
     $("#vault-copy").textContent = existing
       ? "Enter your passphrase to unlock the encrypted register."
       : "Create a passphrase to encrypt this register on this device.";
-    $("#confirm-label").hidden = Boolean(existing);
-    vaultConfirm.hidden = Boolean(existing);
-    vaultConfirm.required = !existing;
+    $("#confirm-label").hidden = true;
+    vaultConfirm.hidden = true;
+    vaultConfirm.required = false;
     $("#vault-submit").textContent = existing ? "Open encrypted register" : "Create encrypted register";
     $("#restore-backup-button").hidden = false;
     $("#reset-register-button").hidden = !existing;
@@ -432,6 +438,7 @@
     appScreen.hidden = true;
     $("#backup-button").hidden = true;
     $("#sync-button").hidden = true;
+    $("#passphrase-button").hidden = true;
     $("#lock-button").hidden = true;
     $("#vault-state").textContent = existing ? "Encrypted register locked" : "New local register";
     vaultPass.focus();
@@ -472,6 +479,7 @@
     appScreen.hidden = false;
     $("#backup-button").hidden = false;
     $("#sync-button").hidden = false;
+    $("#passphrase-button").hidden = false;
     if (!syncUrl()) setSyncStatus("off");
     $("#lock-button").hidden = false;
     $("#vault-state").textContent = "Encrypted local register unlocked";
@@ -494,7 +502,17 @@
     try {
       if (saved) {
         const record = JSON.parse(saved);
-        const opened = await openState(record, passphrase);
+        let opened;
+        try {
+          opened = await openState(record, passphrase);
+        } catch (error) {
+          // The passphrase may have been changed on another computer: try the online register.
+          if (syncUrl() && await openOnlineRegister(passphrase).catch(() => false)) {
+            vaultPass.value = "";
+            return;
+          }
+          throw error;
+        }
         enterApp(opened.state, opened.key, record);
         vaultPass.value = "";
         syncAfterUnlock(passphrase);
@@ -503,7 +521,6 @@
         vaultConfirm.value = "";
       } else {
         if (passphrase.length < 7) throw new Error("Choose a passphrase with at least 7 characters.");
-        if (passphrase !== vaultConfirm.value) throw new Error("The passphrases do not match.");
         const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
         const key = await deriveKey(passphrase, fromB64(salt));
         const state = emptyState();
@@ -541,13 +558,57 @@
     }
     localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
     writeSync({ version: remote.version, salt: remote.record.salt, dirty: false });
-    syncToken = await deriveSyncToken(passphrase);
+    syncToken = opened.state.syncToken || await deriveSyncToken(passphrase);
+    opened.state.syncToken = syncToken;
     sessionPassphrase = passphrase;
     enterApp(opened.state, opened.key, remote.record);
     setSyncStatus("ok");
     showToast("Online register opened on this computer.");
     return true;
   }
+
+  const passphraseDialog = $("#passphrase-dialog");
+  $("#passphrase-button").addEventListener("click", () => {
+    $("#passphrase-form").reset();
+    $("#pass-error").hidden = true;
+    passphraseDialog.showModal();
+    $("#pass-current").focus();
+  });
+  $$("[data-close-passphrase]").forEach((button) => button.addEventListener("click", () => passphraseDialog.close()));
+  $("#passphrase-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const error = $("#pass-error");
+    error.hidden = true;
+    const current = $("#pass-current").value;
+    const next = $("#pass-new").value;
+    try {
+      if (next.length < 7) throw new Error("Choose a new passphrase with at least 7 characters.");
+      if (next !== $("#pass-repeat").value) throw new Error("The two new passphrases are not the same.");
+      try {
+        await openState(vaultRecord, current);
+      } catch {
+        throw new Error("The current passphrase is not correct.");
+      }
+      // The online register keeps accepting this register under the new passphrase.
+      if (!db.syncToken) db.syncToken = syncToken || await deriveSyncToken(current);
+      syncToken = db.syncToken;
+      const salt = b64(crypto.getRandomValues(new Uint8Array(16)));
+      const key = await deriveKey(next, fromB64(salt));
+      stampChanges();
+      await sealState(db, key, salt);
+      vaultKey = key;
+      sessionPassphrase = next;
+      if (syncUrl()) {
+        writeSync({ salt, dirty: true });
+        pushSync();
+      }
+      passphraseDialog.close();
+      showToast("Passphrase changed. Use the new passphrase from now on.");
+    } catch (problem) {
+      error.textContent = problem.message;
+      error.hidden = false;
+    }
+  });
 
   $("#lock-button").addEventListener("click", () => {
     syncToken = null;
