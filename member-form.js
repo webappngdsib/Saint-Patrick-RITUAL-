@@ -62,6 +62,25 @@
     if (other) lodgeOther.focus();
   });
 
+  // A personal link from the Grand Secretary carries the member's saved details, so he
+  // only checks and completes them (e.g. member-form.html?firstName=Ioannis&lastName=...).
+  const params = new URLSearchParams(location.search);
+  for (const [key] of COLUMNS) {
+    const value = (params.get(key) || "").trim().slice(0, 160);
+    if (!value) continue;
+    if (key === "lodge") {
+      if (SAINT_PATRICK_LODGES.some(([name]) => name === value)) lodgeSelect.value = value;
+      else {
+        lodgeSelect.value = OTHER_LODGE;
+        lodgeSelect.dispatchEvent(new Event("change"));
+        lodgeOther.value = value;
+      }
+    } else if (!DATE_FIELDS.has(key) || /^\d{4}-\d{2}-\d{2}$/.test(value)) {
+      form.elements[key].value = value;
+    }
+  }
+  if (params.get("firstName")) $("#form-title").textContent = `Your details, ${params.get("firstName").trim().slice(0, 80)}`;
+
   // 2026-12-19 -> 19/12/2026, the form the import box also reads.
   const showDate = (value) => (value ? value.split("-").reverse().join("/") : "");
   const csvCell = (value) => `"${String(value).replace(/"/g, '""')}"`;
