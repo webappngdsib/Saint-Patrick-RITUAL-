@@ -879,6 +879,9 @@
 
   function clearMemberForm(member = null) {
     memberForm.reset();
+    // A hidden field keeps its value after reset(): clear it, so a new member
+    // never replaces the member that was edited before.
+    memberForm.elements.id.value = member?.id || "";
     $("#gm-error").hidden = true;
     if (member) {
       for (const [key, value] of Object.entries(member)) {
@@ -1002,10 +1005,13 @@
     gmError.hidden = true;
     const existingIndex = db.members.findIndex((member) => member.id === formData.id);
     // Fields that are not in this form (QR form star, dates of change) are kept.
+    formData.registry = String(formData.registry || "").trim();
     const record = { ...(existingIndex >= 0 ? db.members[existingIndex] : {}), ...formData, id: formData.id || crypto.randomUUID(), registry: formData.registry || nextRegistryNumber() };
     const duplicate = db.members.find((member) => member.registry === record.registry && member.id !== record.id);
     if (duplicate) {
-      alert(`Register number ${record.registry} is already in use.`);
+      alert(`Register number ${record.registry} is already used by ${fullName(duplicate)}. Choose another number.`);
+      memberForm.elements.registry.focus();
+      memberForm.elements.registry.select();
       return;
     }
     if (existingIndex >= 0) db.members[existingIndex] = record;
