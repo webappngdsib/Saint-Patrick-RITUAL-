@@ -27,9 +27,11 @@
     leftSignatureScale: 100,
     rightSignatureScale: 100,
     closingBold: false,
-    sealX: 0,
+    sealX: 30,
     sealY: 0,
     sealRound: false,
+    // Double emblem: the bottom seal is shown twice, mirrored left and right.
+    sealDouble: true,
     extraImages: [],
     leftName: "Sir Knight Paul Weldon Johnston, KGC",
     leftOffice: "GRAND COMMANDER",
@@ -631,6 +633,8 @@
 
   function enterApp(state, key, record) {
     db = { ...emptyState(), ...state, settings: { ...structuredClone(defaults), ...(state.settings || {}), images: { ...((state.settings || {}).images || {}) } } };
+    // Designs saved before the double emblem had one seal in the middle: spread the pair apart.
+    if (state.settings && !("sealDouble" in state.settings) && !Number(db.settings.sealX)) db.settings.sealX = defaults.sealX;
     // Designs saved with the earlier shared "emblems" and "signatures" sizes keep them.
     const savedSettings = state.settings || {};
     if (savedSettings.leftEmblemScale === undefined) {
@@ -1447,6 +1451,7 @@
       ...Object.fromEntries(SCALE_KEYS.map((key) => [key, Number(values[key] || defaults[key])])),
       closingBold: builderForm.elements.closingBold.checked,
       sealRound: builderForm.elements.sealRound.checked,
+      sealDouble: builderForm.elements.sealDouble.checked,
       sealX: Number(values.sealX) || 0,
       sealY: Number(values.sealY) || 0,
       images: { ...db.settings.images },
@@ -1471,7 +1476,7 @@
       <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" style="--img-scale:${scaleOf(settings, "leftEmblemScale")}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" style="--img-scale:${scaleOf(settings, "rightEmblemScale")}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
       <div class="cert-body"><p>${admission}</p><p class="cert-member-name" style="${nameStyle(nameFontFor(member))}">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p class="cert-closing${settings.closingBold ? " bold" : ""}">${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
-      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal${settings.sealRound ? " round" : ""}" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal" draggable="false"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
+      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal${settings.sealRound ? " round" : ""}" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal" draggable="false">${settings.sealDouble ? `<img class="cert-seal cert-seal-mirror${settings.sealRound ? " round" : ""}" src="${escapeHtml(imageFor("seal", settings))}" alt="" draggable="false">` : ""}<div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
       ${(settings.extraImages || []).map((item) => `<img class="cert-extra${item.round ? " round" : ""}" data-extra="${escapeHtml(item.id)}" src="${escapeHtml(item.src)}" alt="" draggable="false" style="left:${Number(item.x)}%;top:${Number(item.y)}%;width:${Number(item.size)}mm;${item.round ? `height:${Number(item.size)}mm;` : ""}">`).join("")}
       ${sample ? '<span class="sample-tag">PREVIEW</span>' : ""}
     </article>`;
@@ -1907,7 +1912,8 @@
     });
   }
 
-  // Drag an added image or the bottom seal on the builder preview.
+  // Drag an added image or the double emblem on the builder preview. The two
+  // emblems move together, mirrored: left/right is reversed for the mirror one.
   const builderPreview = $("#builder-preview");
   builderPreview.addEventListener("dragstart", (event) => event.preventDefault());
   builderPreview.addEventListener("pointerdown", (event) => {
@@ -1917,6 +1923,7 @@
     event.preventDefault();
     const rect = sheet.getBoundingClientRect();
     const isSeal = target.classList.contains("cert-seal");
+    const mirror = target.classList.contains("cert-seal-mirror") ? -1 : 1;
     const item = isSeal ? null : extraById(target.dataset.extra);
     const startX = event.clientX;
     const startY = event.clientY;
@@ -1925,7 +1932,7 @@
     target.setPointerCapture(event.pointerId);
     const move = (moveEvent) => {
       if (isSeal) {
-        const x = clamp(Math.round(sealStart.x + (moveEvent.clientX - startX) / rect.width * 297), -130, 130);
+        const x = clamp(Math.round(sealStart.x + mirror * (moveEvent.clientX - startX) / rect.width * 297), -130, 130);
         const y = clamp(Math.round(sealStart.y + (moveEvent.clientY - startY) / rect.height * 210), -170, 10);
         builderForm.elements.sealX.value = x;
         builderForm.elements.sealY.value = y;
@@ -1945,7 +1952,7 @@
       target.removeEventListener("pointercancel", stop);
       if (isSeal) {
         renderBuilderPreview();
-        showToast("Seal moved. Press Save certificate design to keep it.");
+        showToast("Double emblem moved. Press Save certificate design to keep it.");
       } else {
         renderExtraList();
         renderBuilderPreview();
@@ -1958,6 +1965,12 @@
   });
 
   builderForm.addEventListener("input", renderBuilderPreview);
+  // Turning the double emblem on with both emblems in the middle spreads them apart.
+  builderForm.elements.sealDouble.addEventListener("change", () => {
+    if (builderForm.elements.sealDouble.checked && !Number(builderForm.elements.sealX.value)) builderForm.elements.sealX.value = defaults.sealX;
+    renderBuilderPreview();
+    showScaleOutputs(currentSettingsFromForm());
+  });
   builderForm.addEventListener("change", async (event) => {
     const input = event.target.closest("[data-image]");
     if (!input || !input.files?.[0]) return;
