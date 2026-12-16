@@ -1198,6 +1198,55 @@
     $("#send-dialog").showModal();
   }
   $("#send-link-copy").addEventListener("click", () => copyText(sendMessage, $("#send-link-status"), "Message with the link copied."));
+
+  // GS-15: invite a new member by WhatsApp with the registration link.
+  const waDialog = $("#wa-dialog");
+  let waMessageEdited = false;
+  function waLink() {
+    const params = new URLSearchParams();
+    const first = $("#wa-first").value.trim();
+    const last = $("#wa-last").value.trim();
+    if (first) params.set("firstName", first);
+    if (last) params.set("lastName", last);
+    const query = params.toString();
+    return query ? `${FORM_URL}?${query}` : FORM_URL;
+  }
+  function waDefaultMessage() {
+    const first = $("#wa-first").value.trim();
+    return `${first ? `Dear ${first},` : "Greetings,"}\n\nYou are invited to register in the membership register of the Grand Lodge of the Masonic Order of Saint Patrick.\n\nPlease open this link, fill in your details and press "Send to the Grand Secretary" at the end. It takes about two minutes and your details are sent encrypted:\n\n${waLink()}\n\nWith fraternal greetings,\nThe Grand Secretary`;
+  }
+  function refreshWaMessage() {
+    if (!waMessageEdited) $("#wa-message").value = waDefaultMessage();
+  }
+  $("#wa-invite-button").addEventListener("click", () => {
+    $("#wa-form").reset();
+    waMessageEdited = false;
+    $("#wa-error").hidden = true;
+    $("#wa-status").textContent = "";
+    refreshWaMessage();
+    waDialog.showModal();
+    $("#wa-first").focus();
+  });
+  ["#wa-first", "#wa-last"].forEach((selector) => $(selector).addEventListener("input", refreshWaMessage));
+  $("#wa-message").addEventListener("input", () => { waMessageEdited = true; });
+  $("#wa-form").addEventListener("submit", (event) => {
+    event.preventDefault();
+    const raw = $("#wa-phone").value.trim();
+    const number = whatsappNumber(raw);
+    const error = $("#wa-error");
+    if (raw && (number.length < 8 || number.length > 15)) {
+      error.textContent = "Please check the mobile number. Write it with the country code, e.g. +44 7700 900123.";
+      error.hidden = false;
+      $("#wa-phone").focus();
+      return;
+    }
+    error.hidden = true;
+    const message = $("#wa-message").value.trim() || waDefaultMessage();
+    window.open(`https://wa.me/${number}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+    $("#wa-status").textContent = number ? `WhatsApp opened for +${number}. Press Send there.` : "WhatsApp opened. Choose the contact and press Send there.";
+  });
+  $("#wa-copy").addEventListener("click", () => copyText($("#wa-message").value.trim() || waDefaultMessage(), $("#wa-status"), "Message with the link copied."));
+  $$("[data-close-wa]").forEach((button) => button.addEventListener("click", () => waDialog.close()));
   $("#send-link").addEventListener("focus", (event) => event.target.select());
   $$("[data-close-send]").forEach((button) => button.addEventListener("click", () => $("#send-dialog").close()));
   $$("[data-close-qr]").forEach((button) => button.addEventListener("click", () => $("#qr-dialog").close()));
