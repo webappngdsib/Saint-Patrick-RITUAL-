@@ -511,6 +511,52 @@
   }
 
   $("#qr-button").addEventListener("click", () => $("#qr-dialog").showModal());
+  const FORM_URL = "https://webappngdsib.github.io/Saint-Patrick-RITUAL-/member-form.html";
+  async function copyText(text, statusElement, done) {
+    try {
+      await navigator.clipboard.writeText(text);
+      statusElement.textContent = done;
+    } catch {
+      statusElement.textContent = "Copying is not available here. Select the text and copy it.";
+    }
+  }
+  $("#copy-form-link").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText(FORM_URL);
+      showToast("Link copied. Paste it into an email or message.");
+    } catch {
+      showToast(FORM_URL);
+    }
+  });
+
+  // A personal link to the member form, carrying the details already in the register.
+  const LINK_FIELDS = ["firstName", "lastName", "grandLodge", "email", "phone", "city", "country", "lodge", "initiationDate", "lodgeOffice", "lodgeOfficeDate", "grandLodgeOffice", "grandLodgeOfficeDate"];
+  function memberFormLink(member) {
+    const params = new URLSearchParams();
+    for (const key of LINK_FIELDS) if (member[key]) params.set(key, member[key]);
+    return `${FORM_URL}?${params}`;
+  }
+  // WhatsApp needs the number with country code and digits only; Greek mobiles get 30.
+  function whatsappNumber(phone) {
+    let digits = String(phone || "").replace(/\D/g, "").replace(/^00/, "");
+    if (/^69\d{8}$/.test(digits)) digits = `30${digits}`;
+    return digits;
+  }
+  let sendMessage = "";
+  function openSendDialog(member) {
+    if (!member) return;
+    const link = memberFormLink(member);
+    sendMessage = `Dear ${member.firstName},\n\nPlease check and complete your membership details for the Grand Secretary of the Order of Saint Patrick, then press Send at the end of the form:\n\n${link}`;
+    $("#send-title").textContent = `Send the member form to ${fullName(member)}`;
+    $("#send-link").value = link;
+    $("#send-link-email").href = `mailto:${encodeURIComponent(member.email || "")}?subject=${encodeURIComponent("Your membership details - Order of Saint Patrick")}&body=${encodeURIComponent(sendMessage)}`;
+    $("#send-link-whatsapp").href = `https://wa.me/${whatsappNumber(member.phone)}?text=${encodeURIComponent(sendMessage)}`;
+    $("#send-link-status").textContent = member.email || member.phone ? "" : "No email or mobile is saved for this member, so choose the recipient when the email or WhatsApp opens.";
+    $("#send-dialog").showModal();
+  }
+  $("#send-link-copy").addEventListener("click", () => copyText(sendMessage, $("#send-link-status"), "Message with the link copied."));
+  $("#send-link").addEventListener("focus", (event) => event.target.select());
+  $$("[data-close-send]").forEach((button) => button.addEventListener("click", () => $("#send-dialog").close()));
   $$("[data-close-qr]").forEach((button) => button.addEventListener("click", () => $("#qr-dialog").close()));
 
   $("#import-members-button").addEventListener("click", () => {
@@ -594,7 +640,7 @@
         <td class="member-cell"><strong>${escapeHtml(fullName(member))}</strong><small>${escapeHtml(member.email || "")}</small></td>
         <td>${escapeHtml(member.lodge)}</td><td>${escapeHtml(member.grandLodge)}</td><td>${escapeHtml([member.city, member.country].filter(Boolean).join(", "))}</td>
         <td>${escapeHtml(formatDate(member.initiationDate))}</td><td class="office-lines">${member.lodgeOffice ? `${escapeHtml(member.lodgeOffice)}${member.lodgeOfficeDate ? ` · ${escapeHtml(member.lodgeOfficeDate.slice(0, 4))}` : ""}` : "—"}<br>${member.grandLodgeOffice ? `${escapeHtml(member.grandLodgeOffice)}${member.grandLodgeOfficeDate ? ` · ${escapeHtml(member.grandLodgeOfficeDate.slice(0, 4))}` : ""}` : ""}</td>
-        <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(fullName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;
+        <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button" type="button" title="Send the member form" aria-label="Send the member form to ${escapeHtml(fullName(member))}" data-send="${escapeHtml(member.id)}">✉</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(fullName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;
       body.append(row);
     }
     $("#empty-state").hidden = list.length > 0;
@@ -633,6 +679,8 @@
   $("#members-body").addEventListener("click", async (event) => {
     const edit = event.target.closest("[data-edit]");
     const remove = event.target.closest("[data-delete]");
+    const send = event.target.closest("[data-send]");
+    if (send) openSendDialog(db.members.find((entry) => entry.id === send.dataset.send));
     if (edit) {
       const member = db.members.find((entry) => entry.id === edit.dataset.edit);
       clearMemberForm(member);
