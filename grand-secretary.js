@@ -1358,6 +1358,7 @@
     $("#selected-count").textContent = String(selected.size);
     $("#open-selected-certificates").disabled = selected.size === 0;
     $("#print-certificates").disabled = selected.size === 0;
+    $("#pdf-certificates").disabled = selected.size === 0;
   }
 
   $("#members-body").addEventListener("change", (event) => {
@@ -1550,6 +1551,7 @@
 
   function refreshCertificatePreview() {
     if (!db) return;
+    clearPdf();
     const members = db.members.filter((member) => selected.has(member.id));
     $("#certificate-selection-label").textContent = members.length ? members.map((member) => `${fullName(member)} · ${member.registry}`).join("; ") : "No members selected";
     if (!members.some((member) => member.id === previewMemberId)) previewMemberId = members[0]?.id || null;
@@ -1587,6 +1589,189 @@
     measure.remove();
     window.print();
   });
+
+  // ---- PDF Certificate: one PDF, one certificate per page, made in this browser ----
+  const PDF_LIBS = ["./assets/vendor/html2canvas-1.4.1.min.js", "./assets/vendor/jspdf-2.5.1.umd.min.js"];
+  // var, not let: clearPdf() may run before this line is reached.
+  var pdfFile = null;
+  var pdfUrl = "";
+  function loadScript(src) {
+    return new Promise((resolve, reject) => {
+      const script = document.createElement("script");
+      script.src = src;
+      script.onload = resolve;
+      script.onerror = () => reject(new Error("The PDF tools could not be loaded. Check the internet connection and try again."));
+      document.head.append(script);
+    });
+  }
+  async function loadPdfLibs() {
+    if (!window.html2canvas) await loadScript(PDF_LIBS[0]);
+    if (!window.jspdf) await loadScript(PDF_LIBS[1]);
+  }
+  function clearPdf() {
+    if (pdfUrl) URL.revokeObjectURL(pdfUrl);
+    pdfUrl = "";
+    pdfFile = null;
+    const panel = $("#pdf-panel");
+    if (panel) panel.hidden = true;
+  }
+  // 12001 and 12002 -> "12001till12002.pdf"; one member -> "12001.pdf".
+  function pdfFileName(members) {
+    const numbers = members.map((member) => String(member.registry || "").trim()).filter(Boolean)
+      .sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
+    if (!numbers.length) return "certificates.pdf";
+    const first = numbers[0], last = numbers[numbers.length - 1];
+    return `${first === last ? first : `${first}till${last}`}.pdf`.replace(/[^\w.-]/g, "");
+  }
+  // html2canvas does not draw object-fit, and it sizes SVG images without a set size
+  // wrongly. So each image is first drawn here at its exact size and shape, and that
+  // picture replaces it in the same place. The outer gold frame line is added too.
+  function aspectOf(img) {
+    if (img.naturalWidth && img.naturalHeight && !/\.svg(\?|$)|^data:image\/svg/i.test(img.currentSrc || img.src)) return img.naturalWidth / img.naturalHeight;
+    const probe = new Image();
+    probe.src = img.currentSrc || img.src;
+    probe.style.cssText = "position:absolute;left:-9999px;top:0;width:1000px;height:auto";
+    document.body.append(probe);
+    const ratio = probe.offsetHeight ? 1000 / probe.offsetHeight : (img.naturalWidth / img.naturalHeight || 1);
+    probe.remove();
+    return ratio;
+  }
+  async function prepareSheetForCanvas(sheet, scale) {
+    const base = sheet.getBoundingClientRect();
+    for (const img of [...sheet.querySelectorAll("img")]) {
+      const box = img.getBoundingClientRect();
+      if (!box.width || !box.height || !img.complete) continue;
+      const style = getComputedStyle(img);
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(box.width * scale));
+      canvas.height = Math.max(1, Math.round(box.height * scale));
+      const context = canvas.getContext("2d");
+      const ratio = aspectOf(img);
+      const boxRatio = canvas.width / canvas.height;
+      let width = canvas.width, height = canvas.height;
+      if (style.objectFit !== "fill") {
+        const cover = style.objectFit === "cover";
+        if ((ratio > boxRatio) !== cover) height = width / ratio; else width = height * ratio;
+      }
+      if (parseFloat(style.borderRadius) > 0) {
+        context.beginPath();
+        context.ellipse(canvas.width / 2, canvas.height / 2, canvas.width / 2, canvas.height / 2, 0, 0, Math.PI * 2);
+        context.clip();
+      }
+      try {
+        await img.decode?.().catch(() => {});
+        context.drawImage(img, (canvas.width - width) / 2, (canvas.height - height) / 2, width, height);
+      } catch { continue; }
+      const copy = new Image();
+      copy.src = canvas.toDataURL("image/png");
+      await copy.decode?.().catch(() => {});
+      copy.style.cssText = `position:absolute;left:${box.left - base.left}px;top:${box.top - base.top}px;width:${box.width}px;height:${box.height}px;max-width:none;max-height:none;margin:0;transform:none;object-fit:fill;border-radius:0;opacity:${style.opacity};z-index:${style.zIndex === "auto" ? 0 : style.zIndex}`;
+      img.style.visibility = "hidden";
+      sheet.append(copy);
+    }
+    const frame = document.createElement("div");
+    frame.style.cssText = "position:absolute;inset:5.6mm;border:.2mm solid #c9ab5d;pointer-events:none;z-index:0";
+    sheet.append(frame);
+  }
+  const waitForImages = (root) => Promise.all([...root.querySelectorAll("img")].map((img) => (img.complete ? Promise.resolve() : new Promise((resolve) => { img.onload = img.onerror = resolve; }))));
+
+  $("#pdf-certificates").addEventListener("click", async () => {
+    const members = db.members.filter((member) => selected.has(member.id))
+      .sort((a, b) => (Number(a.registry) - Number(b.registry)) || String(a.registry).localeCompare(String(b.registry)));
+    if (!members.length) return;
+    clearPdf();
+    const progress = $("#pdf-progress");
+    const progressText = $("#pdf-progress-text");
+    progress.hidden = false;
+    progressText.textContent = "Preparing…";
+    const stage = document.createElement("div");
+    stage.className = "pdf-stage";
+    document.body.append(stage);
+    try {
+      await loadPdfLibs();
+      try {
+        await Promise.all([...new Set(members.map((member) => nameFontFor(member)))].map((font) => document.fonts.load(`700 40px ${font.family}`, fullName(members[0]))));
+        await document.fonts.ready;
+      } catch { /* use the fonts that are loaded */ }
+      const pdf = new window.jspdf.jsPDF({ orientation: "landscape", unit: "mm", format: "a4", compress: true });
+      for (const [index, member] of members.entries()) {
+        progressText.textContent = `Certificate ${index + 1} of ${members.length}: ${fullName(member)}`;
+        stage.innerHTML = paperPreview(certificateMarkup(member));
+        const sheet = $(".certificate-sheet", stage);
+        await waitForImages(stage);
+        autoFitSheet(sheet);
+        await prepareSheetForCanvas(sheet, 2.5);
+        const canvas = await window.html2canvas(sheet, { scale: 2.5, backgroundColor: "#fffdf7", useCORS: true, logging: false, windowWidth: 1400, windowHeight: 1000, scrollX: 0, scrollY: 0 });
+        if (index > 0) pdf.addPage("a4", "landscape");
+        pdf.addImage(canvas.toDataURL("image/jpeg", 0.92), "JPEG", 0, 0, 297, 210, undefined, "FAST");
+        await new Promise((resolve) => setTimeout(resolve, 0));
+      }
+      const name = pdfFileName(members);
+      pdf.setProperties({ title: `Certificates ${name.replace(/\.pdf$/, "")}`, subject: "Masonic Order of Saint Patrick", creator: "Grand Secretary" });
+      const blob = pdf.output("blob");
+      pdfFile = new File([blob], name, { type: "application/pdf" });
+      pdfUrl = URL.createObjectURL(blob);
+      $("#pdf-name").textContent = name;
+      $("#pdf-info").textContent = `${members.length} ${members.length === 1 ? "page" : "pages"} · ${(blob.size / 1048576).toFixed(1)} MB · ${members.map((member) => member.registry).join(", ")}`;
+      $("#pdf-download").href = pdfUrl;
+      $("#pdf-download").download = name;
+      $("#pdf-share").hidden = !canSharePdf();
+      $("#pdf-status").textContent = canSharePdf()
+        ? "Ready. Download it, or press Share to send it with WhatsApp, Gmail or Google Drive."
+        : "Ready. Download it to this device. WhatsApp, Gmail and Email open with a message; attach the downloaded PDF there.";
+      $("#pdf-panel").hidden = false;
+      $("#pdf-panel").scrollIntoView({ block: "nearest", behavior: "smooth" });
+      showToast(`${name} is ready.`);
+    } catch (error) {
+      alert(error.message || "The PDF could not be made.");
+    } finally {
+      stage.remove();
+      progress.hidden = true;
+    }
+  });
+  function canSharePdf() {
+    try { return Boolean(pdfFile && navigator.canShare && navigator.canShare({ files: [pdfFile] })); } catch { return false; }
+  }
+  async function sharePdf() {
+    try {
+      await navigator.share({ files: [pdfFile], title: pdfFile.name, text: `Certificates ${pdfFile.name}` });
+      $("#pdf-status").textContent = "Shared.";
+      return true;
+    } catch (error) {
+      if (error?.name === "AbortError") return true;
+      return false;
+    }
+  }
+  function downloadPdf() {
+    const link = document.createElement("a");
+    link.href = pdfUrl;
+    link.download = pdfFile.name;
+    document.body.append(link);
+    link.click();
+    link.remove();
+  }
+  const pdfText = () => `Please find attached the certificates ${pdfFile.name.replace(/\.pdf$/, "")} of the Grand Lodge of the Masonic Order of Saint Patrick.`;
+  $("#pdf-share").addEventListener("click", () => { if (pdfFile) sharePdf(); });
+  // On phones the system share sheet attaches the file itself; elsewhere the PDF is
+  // downloaded and the app opens with a message, so it can be attached there.
+  async function sendPdfWith(app) {
+    if (!pdfFile) return;
+    if (canSharePdf() && await sharePdf()) return;
+    downloadPdf();
+    const subject = encodeURIComponent(`Certificates ${pdfFile.name.replace(/\.pdf$/, "")}`);
+    const body = encodeURIComponent(pdfText());
+    const urls = {
+      whatsapp: `https://wa.me/?text=${body}`,
+      gmail: `https://mail.google.com/mail/?view=cm&fs=1&su=${subject}&body=${body}`,
+      email: `mailto:?subject=${subject}&body=${body}`,
+    };
+    if (app === "email") location.href = urls.email;
+    else window.open(urls[app], "_blank", "noopener");
+    $("#pdf-status").textContent = `${pdfFile.name} was saved in Downloads. Attach it in ${app === "whatsapp" ? "WhatsApp with 📎" : app === "gmail" ? "Gmail with the paper clip" : "the email"} and send.`;
+  }
+  $("#pdf-whatsapp").addEventListener("click", () => sendPdfWith("whatsapp"));
+  $("#pdf-gmail").addEventListener("click", () => sendPdfWith("gmail"));
+  $("#pdf-email").addEventListener("click", () => sendPdfWith("email"));
 
   function hydrateBuilder() {
     for (const [key, value] of Object.entries(db.settings)) {
