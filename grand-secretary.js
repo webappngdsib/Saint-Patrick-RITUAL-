@@ -98,7 +98,12 @@
 
   async function saveState() {
     if (!db || !vaultKey) return;
+    stampChanges();
     await sealState(db);
+    if (syncUrl()) {
+      writeSync({ dirty: true });
+      pushSync();
+    }
   }
 
   function showToast(message) {
@@ -107,6 +112,303 @@
     toast.classList.add("show");
     clearTimeout(toastTimer);
     toastTimer = setTimeout(() => toast.classList.remove("show"), 2600);
+  }
+
+  // ---- Online sync through a Google Sheet (Apps Script web app) ----
+  // The sheet only ever receives the encrypted register. Every save is sent with the
+  // online version it was based on; if another computer saved first, the two registers
+  // are merged member by member (deleted members are remembered) and sent again.
+  const SYNC_KEY = `${VAULT_KEY}-sync`;
+  const SYNC_LABELS = { off: "Online sync: off", ok: "Synced online", busy: "Syncing…", offline: "Not synced yet", error: "Sync problem" };
+  let syncToken = null;
+  let syncPushing = false;
+  let syncAgain = false;
+  let snapshot = null;
+  let remoteAvailable = false;
+  let sessionPassphrase = null;
+
+  const readSync = () => { try { return JSON.parse(localStorage.getItem(SYNC_KEY)) || {}; } catch { return {}; } };
+  const writeSync = (patch) => { const value = { ...readSync(), ...patch }; localStorage.setItem(SYNC_KEY, JSON.stringify(value)); return value; };
+  const syncUrl = () => readSync().url || "";
+
+  function setSyncStatus(kind, message = "") {
+    const text = message || {
+      off: "Online sync is off on this computer. The register is kept only in this browser.",
+      ok: `The register is saved online${readSync().version ? ` (version ${readSync().version})` : ""}. Other computers see the same members.`,
+      busy: "Sending and fetching the register…",
+      offline: "The Google Sheet could not be reached. Changes stay on this computer and are sent at the next save or sync.",
+      error: "The register could not be synced.",
+    }[kind];
+    const button = $("#sync-button");
+    button.dataset.sync = kind;
+    button.textContent = SYNC_LABELS[kind];
+    button.title = text;
+    const status = $("#sync-status");
+    status.dataset.sync = kind;
+    status.textContent = text;
+  }
+
+  async function syncFetch(query, body) {
+    const url = syncUrl();
+    const response = body
+      ? await fetch(url, { method: "POST", body: JSON.stringify(body) })
+      : await fetch(`${url}${url.includes("?") ? "&" : "?"}${query}&t=${Date.now()}`);
+    if (!response.ok) throw new Error(`The Google Sheet answered ${response.status}.`);
+    return response.json();
+  }
+
+  async function deriveSyncToken(passphrase) {
+    const material = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveBits"]);
+    const bits = await crypto.subtle.deriveBits({ name: "PBKDF2", salt: enc.encode("saint-patrick-register-sync-v1"), iterations: 100000, hash: "SHA-256" }, material, 256);
+    return b64(new Uint8Array(bits));
+  }
+
+  const memberText = (member) => { const { updatedAt, ...rest } = member; return JSON.stringify(rest); };
+  function takeSnapshot() {
+    snapshot = { members: new Map((db.members || []).map((member) => [member.id, memberText(member)])), settings: JSON.stringify(db.settings) };
+  }
+  // Marks what changed since the last save, so a merge keeps the newest version of each member.
+  function stampChanges() {
+    if (!snapshot) return takeSnapshot();
+    const now = Date.now();
+    const ids = new Set();
+    for (const member of db.members) {
+      ids.add(member.id);
+      if (snapshot.members.get(member.id) !== memberText(member)) member.updatedAt = now;
+    }
+    const removed = [...snapshot.members.keys()].filter((id) => !ids.has(id));
+    if (removed.length) db.deleted = [...new Set([...(db.deleted || []), ...removed])];
+    if (JSON.stringify(db.settings) !== snapshot.settings) db.settingsUpdatedAt = now;
+    takeSnapshot();
+  }
+
+  function mergeStates(remote, local) {
+    const deleted = new Set([...(remote.deleted || []), ...(local.deleted || [])]);
+    const merged = new Map();
+    for (const member of remote.members || []) if (!deleted.has(member.id)) merged.set(member.id, { ...member });
+    const added = new Set();
+    for (const member of local.members || []) {
+      if (deleted.has(member.id)) continue;
+      const other = merged.get(member.id);
+      if (other) {
+        if ((member.updatedAt || 0) > (other.updatedAt || 0)) merged.set(member.id, { ...member });
+        continue;
+      }
+      const name = fullName(member).toLocaleLowerCase();
+      if ([...merged.values()].some((entry) => fullName(entry).toLocaleLowerCase() === name)) continue;
+      merged.set(member.id, { ...member });
+      added.add(member.id);
+    }
+    const members = [...merged.values()];
+    const used = new Set(members.filter((member) => !added.has(member.id)).map((member) => member.registry));
+    let max = members.reduce((value, member) => Math.max(value, Number.parseInt(member.registry, 10) || 12000), 12000);
+    for (const member of members) {
+      if (!added.has(member.id)) continue;
+      if (!member.registry || used.has(member.registry)) member.registry = String(++max).padStart(5, "0");
+      used.add(member.registry);
+    }
+    const localSettings = (local.settingsUpdatedAt || 0) > (remote.settingsUpdatedAt || 0);
+    return {
+      ...remote,
+      members,
+      deleted: [...deleted],
+      settings: localSettings ? local.settings : remote.settings,
+      settingsUpdatedAt: Math.max(local.settingsUpdatedAt || 0, remote.settingsUpdatedAt || 0) || undefined,
+    };
+  }
+
+  async function syncAfterUnlock(passphrase) {
+    sessionPassphrase = passphrase;
+    if (!syncUrl()) return setSyncStatus("off");
+    setSyncStatus("busy");
+    try {
+      syncToken = await deriveSyncToken(passphrase);
+      const remote = await syncFetch("full=1");
+      if (!remote.ok) throw Object.assign(new Error(remote.error || "The Google Sheet did not answer."), { sync: "error" });
+      const local = readSync();
+      if (!remote.version || !remote.record) {
+        writeSync({ version: 0, dirty: true });
+        return pushSync();
+      }
+      if (remote.version === local.version && remote.record.salt === vaultRecord?.salt) return local.dirty ? pushSync() : setSyncStatus("ok");
+      let opened;
+      try {
+        opened = await openState(remote.record, passphrase);
+      } catch {
+        syncToken = null;
+        return setSyncStatus("error", "The online register was saved with a different passphrase. Lock the register and open it with the passphrase of the online register.");
+      }
+      const neverSynced = local.version === undefined || local.salt !== remote.record.salt;
+      const keepLocal = neverSynced ? db.members.length > 0 : Boolean(local.dirty);
+      const next = keepLocal ? mergeStates(opened.state, db) : opened.state;
+      localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
+      writeSync({ version: remote.version, salt: remote.record.salt, dirty: false });
+      enterApp(next, opened.key, remote.record);
+      if (keepLocal) {
+        writeSync({ dirty: true });
+        await sealState(db);
+        await pushSync();
+        showToast("Members from this computer and the online register were combined.");
+      } else {
+        setSyncStatus("ok");
+        showToast("Register loaded from the online copy.");
+      }
+    } catch (error) {
+      setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
+    }
+  }
+
+  async function pullSync(mergeLocal) {
+    const remote = await syncFetch("full=1");
+    if (!remote.ok || !remote.record) throw new Error(remote.error || "The online register is empty.");
+    if (remote.record.salt !== vaultRecord?.salt) throw Object.assign(new Error("The online register was replaced by a different register. Lock the register and open it again."), { sync: "error" });
+    const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(remote.record.iv) }, vaultKey, fromB64(remote.record.ciphertext));
+    const state = JSON.parse(dec.decode(clear));
+    const next = mergeLocal ? mergeStates(state, db) : state;
+    writeSync({ version: remote.version, salt: remote.record.salt });
+    if (mergeLocal) {
+      enterApp(next, vaultKey, vaultRecord);
+      await sealState(db);
+    } else {
+      localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
+      enterApp(next, vaultKey, remote.record);
+    }
+  }
+
+  async function pushSync() {
+    if (!syncUrl() || !syncToken || !vaultRecord?.ciphertext || !db) return;
+    if (syncPushing) { syncAgain = true; return; }
+    syncPushing = true;
+    setSyncStatus("busy");
+    try {
+      for (let round = 0; round < 6; round += 1) {
+        syncAgain = false;
+        const result = await syncFetch(null, {
+          action: "save", token: syncToken, baseVersion: readSync().version || 0, record: vaultRecord,
+          members: db.members.length, device: navigator.userAgent.slice(0, 120),
+        });
+        if (result.ok) {
+          writeSync({ version: result.version, salt: vaultRecord.salt, dirty: syncAgain });
+          if (!syncAgain) return setSyncStatus("ok");
+        } else if (result.conflict) {
+          await pullSync(true);
+        } else {
+          return setSyncStatus("error", result.forbidden
+            ? "The online register was saved with a different passphrase, so this register was not sent. Lock the register and open it with the passphrase of the online register."
+            : result.error || "The Google Sheet refused the register.");
+        }
+      }
+    } catch (error) {
+      setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
+    } finally {
+      syncPushing = false;
+    }
+  }
+
+  async function checkRemote() {
+    if (!db || !syncUrl() || !syncToken || syncPushing) return;
+    if (readSync().dirty) return pushSync();
+    try {
+      const meta = await syncFetch("meta=1");
+      if (meta.ok && meta.version > (readSync().version || 0)) {
+        await pullSync(false);
+        showToast("Register updated with changes from another computer.");
+      }
+      setSyncStatus("ok");
+    } catch (error) {
+      setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
+    }
+  }
+  window.addEventListener("focus", checkRemote);
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") checkRemote(); });
+  setInterval(checkRemote, 60000);
+
+  // On the lock screen: is there an online register this computer can open?
+  async function checkRemoteForLockScreen() {
+    remoteAvailable = false;
+    if (!syncUrl() || localStorage.getItem(VAULT_KEY)) return;
+    try {
+      const meta = await syncFetch("meta=1");
+      if (meta.ok && meta.version > 0 && !localStorage.getItem(VAULT_KEY) && !db) {
+        remoteAvailable = true;
+        $("#vault-title").textContent = "Open the online register";
+        $("#vault-copy").textContent = "Enter the passphrase of the online register to bring it to this computer.";
+        $("#confirm-label").hidden = true;
+        vaultConfirm.hidden = true;
+        vaultConfirm.required = false;
+        $("#vault-submit").textContent = "Open online register";
+        $("#vault-state").textContent = "Online register found";
+      }
+    } catch { /* offline: a new register can still be created */ }
+  }
+
+  const syncDialog = $("#sync-dialog");
+  function openSyncDialog() {
+    $("#sync-url").value = syncUrl();
+    $("#sync-error").hidden = true;
+    if (!syncUrl()) setSyncStatus("off");
+    else if (!db) setSyncStatus("busy", "Online sync is set up on this computer. Open the register to sync it.");
+    $("#sync-now").hidden = !db || !syncUrl();
+    $("#sync-off").hidden = !syncUrl();
+    $("#sync-copy-setup").hidden = !syncUrl();
+    syncDialog.showModal();
+  }
+  $("#sync-button").addEventListener("click", openSyncDialog);
+  $("#sync-setup-button").addEventListener("click", openSyncDialog);
+  $$("[data-close-sync]").forEach((button) => button.addEventListener("click", () => syncDialog.close()));
+  $("#sync-form").addEventListener("submit", async (event) => {
+    event.preventDefault();
+    const url = $("#sync-url").value.trim();
+    const error = $("#sync-error");
+    error.hidden = true;
+    if (!/^https:\/\/script\.google(usercontent)?\.com\/.+/.test(url)) {
+      error.textContent = "Paste the Web app URL from Apps Script. It starts with https://script.google.com/macros/s/ and ends in /exec.";
+      error.hidden = false;
+      return;
+    }
+    const changed = url !== syncUrl();
+    writeSync(changed ? { url, version: undefined, salt: undefined, dirty: Boolean(db) } : { url });
+    try {
+      setSyncStatus("busy", "Checking the Google Sheet…");
+      const meta = await syncFetch("meta=1");
+      if (!meta.ok) throw new Error(meta.error || "no answer");
+    } catch {
+      setSyncStatus("error", "The address was saved, but the Google Sheet did not answer. Check that the deployment has access for Anyone, and that the address ends in /exec.");
+      return;
+    }
+    if (db && sessionPassphrase) {
+      await syncAfterUnlock(sessionPassphrase);
+    } else {
+      setSyncStatus("ok", "Online sync is set up on this computer.");
+      refreshVaultScreen();
+    }
+    $("#sync-now").hidden = !db;
+    $("#sync-off").hidden = false;
+    $("#sync-copy-setup").hidden = false;
+  });
+  $("#sync-now").addEventListener("click", async () => {
+    if (readSync().dirty) await pushSync();
+    else await checkRemote();
+  });
+  $("#sync-off").addEventListener("click", () => {
+    localStorage.removeItem(SYNC_KEY);
+    syncToken = null;
+    $("#sync-url").value = "";
+    setSyncStatus("off");
+    $("#sync-now").hidden = true;
+    $("#sync-off").hidden = true;
+    $("#sync-copy-setup").hidden = true;
+    if (!db) refreshVaultScreen();
+  });
+  $("#sync-copy-setup").addEventListener("click", () => {
+    const link = `${location.origin}${location.pathname}#sync=${encodeURIComponent(syncUrl())}`;
+    copyText(link, $("#sync-status"), "Link copied. Open it on the other computer once; it remembers the online register.");
+  });
+  // A link made with "Copy link for another computer" sets up online sync here.
+  const syncFromLink = new URLSearchParams(location.hash.slice(1)).get("sync");
+  if (syncFromLink && /^https:\/\/script\.google(usercontent)?\.com\//.test(syncFromLink)) {
+    if (syncFromLink !== syncUrl()) writeSync({ url: syncFromLink, version: undefined, salt: undefined });
+    history.replaceState(null, "", location.pathname + location.search);
   }
 
   function refreshVaultScreen() {
@@ -129,9 +431,11 @@
     screen.hidden = false;
     appScreen.hidden = true;
     $("#backup-button").hidden = true;
+    $("#sync-button").hidden = true;
     $("#lock-button").hidden = true;
     $("#vault-state").textContent = existing ? "Encrypted register locked" : "New local register";
     vaultPass.focus();
+    checkRemoteForLockScreen();
   }
 
   // Greece in any spelling (Ελλάδα, Ελλάς, Hellas, greece...) is saved as GREECE.
@@ -155,16 +459,20 @@
     delete db.settings.signatureScale;
     vaultKey = key;
     vaultRecord = record;
+    snapshot = null;
     // Members saved earlier with Ελλάδα or another spelling of Greece are corrected once.
     let corrected = false;
     for (const member of db.members || []) {
       const country = normaliseCountry(member.country);
       if (member.country && country !== member.country) { member.country = country; corrected = true; }
     }
+    takeSnapshot();
     if (corrected) saveState();
     screen.hidden = true;
     appScreen.hidden = false;
     $("#backup-button").hidden = false;
+    $("#sync-button").hidden = false;
+    if (!syncUrl()) setSyncStatus("off");
     $("#lock-button").hidden = false;
     $("#vault-state").textContent = "Encrypted local register unlocked";
     hydrateBuilder();
@@ -189,6 +497,10 @@
         const opened = await openState(record, passphrase);
         enterApp(opened.state, opened.key, record);
         vaultPass.value = "";
+        syncAfterUnlock(passphrase);
+      } else if (syncUrl() && await openOnlineRegister(passphrase)) {
+        vaultPass.value = "";
+        vaultConfirm.value = "";
       } else {
         if (passphrase.length < 7) throw new Error("Choose a passphrase with at least 7 characters.");
         if (passphrase !== vaultConfirm.value) throw new Error("The passphrases do not match.");
@@ -202,6 +514,7 @@
         vaultPass.value = "";
         vaultConfirm.value = "";
         showToast("Encrypted register created on this device.");
+        syncAfterUnlock(passphrase);
       }
     } catch (error) {
       vaultError.textContent = error.name === "OperationError" ? "That passphrase did not unlock this register." : error.message;
@@ -210,7 +523,35 @@
     }
   });
 
+  // A computer without a register here opens the online one with its passphrase.
+  async function openOnlineRegister(passphrase) {
+    let remote;
+    try {
+      remote = await syncFetch("full=1");
+    } catch {
+      if (remoteAvailable) throw new Error("The online register could not be reached. Check the internet connection and try again.");
+      return false;
+    }
+    if (!remote.ok || !remote.version || !remote.record) return false;
+    let opened;
+    try {
+      opened = await openState(remote.record, passphrase);
+    } catch {
+      throw new Error("That passphrase did not open the online register.");
+    }
+    localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
+    writeSync({ version: remote.version, salt: remote.record.salt, dirty: false });
+    syncToken = await deriveSyncToken(passphrase);
+    sessionPassphrase = passphrase;
+    enterApp(opened.state, opened.key, remote.record);
+    setSyncStatus("ok");
+    showToast("Online register opened on this computer.");
+    return true;
+  }
+
   $("#lock-button").addEventListener("click", () => {
+    syncToken = null;
+    sessionPassphrase = null;
     vaultKey = null;
     db = null;
     selected.clear();
@@ -261,6 +602,7 @@
       return;
     }
     localStorage.removeItem(VAULT_KEY);
+    if (syncUrl()) writeSync({ version: undefined, salt: undefined, dirty: false });
     vaultKey = null;
     vaultRecord = null;
     db = null;
@@ -281,8 +623,10 @@
       if (passphrase === null) return;
       const opened = await openState(record, passphrase);
       localStorage.setItem(VAULT_KEY, JSON.stringify(record));
+      if (syncUrl()) writeSync({ dirty: true });
       enterApp(opened.state, opened.key, record);
       showToast("Encrypted backup restored on this device.");
+      syncAfterUnlock(passphrase);
     } catch (error) {
       alert(error.name === "OperationError" ? "The passphrase is incorrect or the backup is damaged." : error.message);
     } finally {
