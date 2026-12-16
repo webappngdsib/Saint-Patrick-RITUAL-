@@ -74,6 +74,36 @@
   };
   const fullName = (member) => [member.firstName, member.lastName].filter(Boolean).join(" ");
 
+  // Fonts for the member's name on the certificate. Font 6 is the default for
+  // everyone. Fonts 7, 13 and 14 are for Grand Masters only: the member must be
+  // ticked as Grand Master, with the masonic body and the date filled in.
+  const NAME_FONTS = [
+    { id: "cinzel-decorative", label: "6 · Cinzel Decorative (default)", family: "'Cinzel Decorative'", stack: "'Cinzel Decorative', Cinzel, Georgia, serif", upper: true, gm: false },
+    { id: "uncial", label: "7 · Uncial Antiqua · Grand Master", family: "'Uncial Antiqua'", stack: "'Uncial Antiqua', Georgia, serif", upper: true, gm: true },
+    { id: "grenze", label: "13 · Grenze Gotisch · Grand Master", family: "'Grenze Gotisch'", stack: "'Grenze Gotisch', Georgia, serif", upper: false, gm: true },
+    { id: "unifraktur", label: "14 · UnifrakturCook · Grand Master", family: "'UnifrakturCook'", stack: "'UnifrakturCook', Georgia, serif", upper: false, gm: true },
+  ];
+  const DEFAULT_NAME_FONT = NAME_FONTS[0];
+  const isGrandMaster = (member) => Boolean(member && member.grandMaster === "yes" && member.grandMasterBody && member.grandMasterYear);
+  function nameFontFor(member) {
+    const font = NAME_FONTS.find((entry) => entry.id === member?.nameFont);
+    if (!font || (font.gm && !isGrandMaster(member))) return DEFAULT_NAME_FONT;
+    return font;
+  }
+  function nameFontOptions(select, member, allowAll = false) {
+    const gm = allowAll || isGrandMaster(member);
+    select.replaceChildren(...NAME_FONTS.map((font) => {
+      const option = new Option(font.label, font.id === DEFAULT_NAME_FONT.id ? "" : font.id);
+      if (font.gm && !gm) { option.disabled = true; option.textContent += " (tick Grand Master first)"; }
+      return option;
+    }));
+    const current = nameFontFor(member);
+    select.value = current.id === DEFAULT_NAME_FONT.id ? "" : current.id;
+  }
+  function nameStyle(font) {
+    return `font-family:${font.stack};${font.upper ? "" : "text-transform:none;letter-spacing:.01em;"}`;
+  }
+
   async function deriveKey(passphrase, salt) {
     const material = await crypto.subtle.importKey("raw", enc.encode(passphrase), "PBKDF2", false, ["deriveKey"]);
     return crypto.subtle.deriveKey(
@@ -385,6 +415,15 @@
     }
     if (!values.firstName || !values.lastName) return null;
     if (values.country) values.country = normaliseCountry(values.country);
+    // Top rank: "yes" with the three details, or "no" clears them.
+    if (raw?.grandMaster === "yes" || raw?.grandMaster === "no") {
+      const yes = raw.grandMaster === "yes";
+      const year = String(raw.grandMasterYear ?? "").trim();
+      values.grandMaster = yes ? "yes" : "";
+      values.grandMasterTitle = yes ? String(raw.grandMasterTitle ?? "").trim().slice(0, 100) : "";
+      values.grandMasterBody = yes ? String(raw.grandMasterBody ?? "").trim().slice(0, 140) : "";
+      values.grandMasterYear = yes && /^\d{4}$/.test(year) ? year : "";
+    }
     const name = fullName(values).toLocaleLowerCase();
     const member = db.members.find((entry) => fullName(entry).toLocaleLowerCase() === name);
     if (member) {
@@ -840,10 +879,11 @@
 
   function clearMemberForm(member = null) {
     memberForm.reset();
+    $("#gm-error").hidden = true;
     if (member) {
       for (const [key, value] of Object.entries(member)) {
         const input = memberForm.elements.namedItem(key);
-        if (input) input.value = value || "";
+        if (input && input.type !== "checkbox" && key !== "nameFont") input.value = value || "";
       }
       fillLodgeSelect(member.lodge || "");
       $("#member-dialog-title").textContent = "Edit member";
@@ -856,7 +896,34 @@
       memberForm.elements.initiationDate.value = "2026-12-19";
       $("#member-dialog-title").textContent = "New member";
     }
+    $("#member-grand-master").checked = member?.grandMaster === "yes";
+    nameFontOptions($("#member-name-font"), member, true);
+    showGrandMasterFields();
   }
+
+  function showGrandMasterFields() {
+    const on = $("#member-grand-master").checked;
+    $("#gm-details").hidden = !on;
+    const sample = $("#member-font-sample");
+    const font = NAME_FONTS.find((entry) => entry.id === $("#member-name-font").value) || DEFAULT_NAME_FONT;
+    const name = [memberForm.elements.firstName.value, memberForm.elements.lastName.value].filter(Boolean).join(" ") || "Member Name";
+    sample.textContent = font.upper ? name.toUpperCase() : name;
+    sample.style.fontFamily = font.stack;
+  }
+  $("#member-grand-master").addEventListener("change", () => { $("#gm-error").hidden = true; showGrandMasterFields(); });
+  $("#member-name-font").addEventListener("change", () => {
+    const font = NAME_FONTS.find((entry) => entry.id === $("#member-name-font").value);
+    if (font?.gm && !$("#member-grand-master").checked) {
+      $("#member-grand-master").checked = true;
+      $("#gm-error").textContent = "This font is for Grand Masters. Fill in the masonic body and the first year of the term.";
+      $("#gm-error").hidden = false;
+    }
+    showGrandMasterFields();
+  });
+  ["grandMasterTitle", "grandMasterBody", "grandMasterYear"].forEach((name) => memberForm.elements[name].addEventListener("input", () => { $("#gm-error").hidden = true; }));
+  memberForm.elements.grandMasterYear.addEventListener("input", (event) => { event.target.value = event.target.value.replace(/\D/g, "").slice(0, 4); });
+  memberForm.elements.firstName.addEventListener("input", showGrandMasterFields);
+  memberForm.elements.lastName.addEventListener("input", showGrandMasterFields);
 
   // Saint Patrick Lodges offered in the member form: name, year, jurisdiction.
   const SAINT_PATRICK_LODGES = [
@@ -914,8 +981,28 @@
     formData.country = normaliseCountry(formData.country);
     delete formData.lodgeOther;
     if (!formData.lodge) return;
+    formData.grandMaster = $("#member-grand-master").checked ? "yes" : "";
+    formData.grandMasterBody = formData.grandMaster ? (formData.grandMasterBody || "").trim() : "";
+    formData.grandMasterTitle = formData.grandMaster ? (formData.grandMasterTitle || "").trim() : "";
+    formData.grandMasterYear = formData.grandMaster ? (formData.grandMasterYear || "").trim() : "";
+    delete formData.grandMasterDate;
+    const chosenFont = NAME_FONTS.find((entry) => entry.id === formData.nameFont);
+    const gmError = $("#gm-error");
+    if (formData.grandMaster && (!formData.grandMasterBody || !/^\d{4}$/.test(formData.grandMasterYear))) {
+      gmError.textContent = "Fill in the exact name of the masonic body and the first year of the term (four digits).";
+      gmError.hidden = false;
+      (formData.grandMasterBody ? memberForm.elements.grandMasterYear : memberForm.elements.grandMasterBody).focus();
+      return;
+    }
+    if (chosenFont?.gm && !formData.grandMaster) {
+      gmError.textContent = `Font ${chosenFont.label.split(" ")[0]} is for Grand Masters only. Tick Grand Master and fill in the masonic body and the first year of the term.`;
+      gmError.hidden = false;
+      return;
+    }
+    gmError.hidden = true;
     const existingIndex = db.members.findIndex((member) => member.id === formData.id);
-    const record = { ...formData, id: formData.id || crypto.randomUUID(), registry: formData.registry || nextRegistryNumber() };
+    // Fields that are not in this form (QR form star, dates of change) are kept.
+    const record = { ...(existingIndex >= 0 ? db.members[existingIndex] : {}), ...formData, id: formData.id || crypto.randomUUID(), registry: formData.registry || nextRegistryNumber() };
     const duplicate = db.members.find((member) => member.registry === record.registry && member.id !== record.id);
     if (duplicate) {
       alert(`Register number ${record.registry} is already in use.`);
@@ -947,7 +1034,11 @@
     dateofinitiation: "initiationDate", initiationdate: "initiationDate",
     lodgeoffice: "lodgeOffice", dateappointedtolodgeoffice: "lodgeOfficeDate",
     grandlodgeoffice: "grandLodgeOffice", grandlodgeofficeofsaintpatrick: "grandLodgeOffice",
-    dateappointedtograndlodgeoffice: "grandLodgeOfficeDate", dateappointedtograndlodgeofficeofsaintpatrick: "grandLodgeOfficeDate"
+    dateappointedtograndlodgeoffice: "grandLodgeOfficeDate", dateappointedtograndlodgeofficeofsaintpatrick: "grandLodgeOfficeDate",
+    grandmaster: "grandMaster", toprankgrandmasterinamasonicbody: "grandMaster", toprank: "grandMaster",
+    titleofthetoprank: "grandMasterTitle", topranktitle: "grandMasterTitle",
+    masonicbodyofthetoprank: "grandMasterBody", masonicbody: "grandMasterBody",
+    firstyearoftheterm: "grandMasterYear", firstyearofterm: "grandMasterYear"
   };
   const GRAND_OFFICERS = [
     ["First name", "Last name", "Grand Lodge office of Saint Patrick"],
@@ -1024,6 +1115,9 @@
       if (record.country) record.country = normaliseCountry(record.country);
       if (!record.firstName || !record.lastName) { skipped.push(cells.join(" ")); continue; }
       ["initiationDate", "lodgeOfficeDate", "grandLodgeOfficeDate"].forEach((key) => { if (record[key]) record[key] = importDate(record[key]); });
+      if (record.grandMaster) record.grandMaster = /^(yes|y|ναι|true|1)$/i.test(record.grandMaster.trim()) ? "yes" : "";
+      if (!record.grandMaster) ["grandMaster", "grandMasterTitle", "grandMasterBody", "grandMasterYear"].forEach((key) => delete record[key]);
+      if (record.grandMasterYear) record.grandMasterYear = (record.grandMasterYear.match(/\d{4}/) || [""])[0];
       const name = fullName(record).toLocaleLowerCase();
       if (known.has(name)) { skipped.push(fullName(record)); continue; }
       known.add(name);
@@ -1073,7 +1167,7 @@
   });
 
   // A personal link to the member form, carrying the details already in the register.
-  const LINK_FIELDS = ["firstName", "lastName", "grandLodge", "email", "phone", "city", "country", "lodge", "initiationDate", "lodgeOffice", "lodgeOfficeDate", "grandLodgeOffice", "grandLodgeOfficeDate"];
+  const LINK_FIELDS = ["firstName", "lastName", "grandLodge", "email", "phone", "city", "country", "lodge", "initiationDate", "lodgeOffice", "lodgeOfficeDate", "grandLodgeOffice", "grandLodgeOfficeDate", "grandMaster", "grandMasterTitle", "grandMasterBody", "grandMasterYear"];
   function memberFormLink(member) {
     const params = new URLSearchParams();
     for (const key of LINK_FIELDS) if (member[key]) params.set(key, member[key]);
@@ -1182,7 +1276,7 @@
         <td><span class="registry-chip">${escapeHtml(member.registry)}</span></td>
         <td class="member-cell"><strong>${escapeHtml(fullName(member))}${member.viaForm ? `<span class="form-star" title="Registered by the member with the QR code form${member.formReceivedAt ? ` on ${escapeHtml(formatDate(member.formReceivedAt.slice(0, 10)))}` : ""}" aria-label="Registered with the QR code form">★</span>` : ""}</strong><small>${escapeHtml(member.email || "")}</small></td>
         <td>${escapeHtml(member.lodge)}</td><td>${escapeHtml(member.grandLodge)}</td><td>${escapeHtml([member.city, member.country].filter(Boolean).join(", "))}</td>
-        <td>${escapeHtml(formatDate(member.initiationDate))}</td><td class="office-lines">${member.lodgeOffice ? `${escapeHtml(member.lodgeOffice)}${member.lodgeOfficeDate ? ` · ${escapeHtml(member.lodgeOfficeDate.slice(0, 4))}` : ""}` : "—"}<br>${member.grandLodgeOffice ? `${escapeHtml(member.grandLodgeOffice)}${member.grandLodgeOfficeDate ? ` · ${escapeHtml(member.grandLodgeOfficeDate.slice(0, 4))}` : ""}` : ""}</td>
+        <td>${escapeHtml(formatDate(member.initiationDate))}</td><td class="office-lines">${member.lodgeOffice ? `${escapeHtml(member.lodgeOffice)}${member.lodgeOfficeDate ? ` · ${escapeHtml(member.lodgeOfficeDate.slice(0, 4))}` : ""}` : "—"}<br>${member.grandLodgeOffice ? `${escapeHtml(member.grandLodgeOffice)}${member.grandLodgeOfficeDate ? ` · ${escapeHtml(member.grandLodgeOfficeDate.slice(0, 4))}` : ""}` : ""}${isGrandMaster(member) ? `<br><span class="gm-badge">${escapeHtml((member.grandMasterTitle || "Grand Master").toUpperCase())}</span> ${escapeHtml(member.grandMasterBody)} · from ${escapeHtml(member.grandMasterYear)}` : ""}</td>
         <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button" type="button" title="Send the member form" aria-label="Send the member form to ${escapeHtml(fullName(member))}" data-send="${escapeHtml(member.id)}">✉</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(fullName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;
       body.append(row);
     }
@@ -1320,7 +1414,7 @@
       <img class="cert-watermark" src="${escapeHtml(imageFor("watermark", settings))}" alt="">
       <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" style="--img-scale:${scaleOf(settings, "leftEmblemScale")}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" style="--img-scale:${scaleOf(settings, "rightEmblemScale")}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
-      <div class="cert-body"><p>${admission}</p><p class="cert-member-name">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p class="cert-closing${settings.closingBold ? " bold" : ""}">${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
+      <div class="cert-body"><p>${admission}</p><p class="cert-member-name" style="${nameStyle(nameFontFor(member))}">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p class="cert-closing${settings.closingBold ? " bold" : ""}">${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
       <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal${settings.sealRound ? " round" : ""}" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal" draggable="false"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
       ${(settings.extraImages || []).map((item) => `<img class="cert-extra${item.round ? " round" : ""}" data-extra="${escapeHtml(item.id)}" src="${escapeHtml(item.src)}" alt="" draggable="false" style="left:${Number(item.x)}%;top:${Number(item.y)}%;width:${Number(item.size)}mm;${item.round ? `height:${Number(item.size)}mm;` : ""}">`).join("")}
       ${sample ? '<span class="sample-tag">PREVIEW</span>' : ""}
@@ -1366,21 +1460,60 @@
   }
   window.addEventListener("resize", fitPaperPreviews);
 
+  let previewMemberId = null;
+  function renderNameFontRows(members) {
+    $("#name-font-panel").hidden = members.length === 0;
+    const rows = $("#name-font-rows");
+    rows.replaceChildren(...members.map((member) => {
+      const row = document.createElement("div");
+      row.className = `name-font-row${member.id === previewMemberId ? " previewing" : ""}`;
+      row.innerHTML = `<button class="link" type="button" data-preview-member="${escapeHtml(member.id)}">${escapeHtml(fullName(member))}<small>${escapeHtml(member.registry)}${isGrandMaster(member) ? ` · ${escapeHtml(member.grandMasterTitle || "Grand Master")}, ${escapeHtml(member.grandMasterBody)}, from ${escapeHtml(member.grandMasterYear)}` : ""} · click to preview</small></button><select aria-label="Name font for ${escapeHtml(fullName(member))}" data-font-member="${escapeHtml(member.id)}"></select><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-font-edit="${escapeHtml(member.id)}">✎</button>`;
+      nameFontOptions($("select", row), member);
+      return row;
+    }));
+  }
+  $("#name-font-rows").addEventListener("click", (event) => {
+    const previewButton = event.target.closest("[data-preview-member]");
+    const editButton = event.target.closest("[data-font-edit]");
+    if (previewButton) { previewMemberId = previewButton.dataset.previewMember; refreshCertificatePreview(); }
+    if (editButton) {
+      clearMemberForm(db.members.find((entry) => entry.id === editButton.dataset.fontEdit));
+      memberDialog.showModal();
+    }
+  });
+  $("#name-font-rows").addEventListener("change", async (event) => {
+    const select = event.target.closest("[data-font-member]");
+    if (!select) return;
+    const member = db.members.find((entry) => entry.id === select.dataset.fontMember);
+    if (!member) return;
+    member.nameFont = select.value;
+    previewMemberId = member.id;
+    await saveState();
+    refreshCertificatePreview();
+    showToast(`Name font for ${fullName(member)}: ${nameFontFor(member).label.replace(" (default)", "")}.`);
+  });
+
   function refreshCertificatePreview() {
     if (!db) return;
     const members = db.members.filter((member) => selected.has(member.id));
     $("#certificate-selection-label").textContent = members.length ? members.map((member) => `${fullName(member)} · ${member.registry}`).join("; ") : "No members selected";
+    if (!members.some((member) => member.id === previewMemberId)) previewMemberId = members[0]?.id || null;
+    renderNameFontRows(members);
     const preview = $("#certificate-preview");
     preview.innerHTML = members.length
-      ? paperPreview(certificateMarkup(members[0]))
+      ? paperPreview(certificateMarkup(members.find((member) => member.id === previewMemberId)))
       : '<div class="panel empty-state"><span class="empty-icon">☘</span><h3>Select members from the members list</h3><p class="muted">The selected certificate will be previewed here.</p><button id="back-to-members" class="button secondary" type="button">Choose members</button></div>';
     $("#back-to-members")?.addEventListener("click", () => openView("members"));
     fitPaperPreviews();
   }
 
-  $("#print-certificates").addEventListener("click", () => {
+  $("#print-certificates").addEventListener("click", async () => {
     const members = db.members.filter((member) => selected.has(member.id));
     if (!members.length) return;
+    // The name fonts are fetched before printing, so every page shows the chosen font.
+    try {
+      await Promise.all([...new Set(members.map((member) => nameFontFor(member)))].map((font) => document.fonts.load(`700 40px ${font.family}`, fullName(members[0]))));
+    } catch { /* print with what is loaded */ }
     const root = $("#print-root");
     // Each diploma is measured in a hidden A4 preview first, so it can be fitted to the page.
     const measure = document.createElement("div");

@@ -9,8 +9,8 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Cinzel:wght@500;600;700&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="grand-secretary.css">
-  <script defer src="member-form.js"></script>
+  <link rel="stylesheet" href="grand-secretary.css?v=20">
+  <script defer src="member-form.js?v=20"></script>
 </head>
 <body class="self-form-page">
   <header class="topbar">
@@ -22,33 +22,61 @@
 
   <main class="self-form-shell">
     <section id="details-step" class="panel self-form-card" aria-labelledby="form-title">
-      <p class="eyebrow">Member record</p>
+      <p class="eyebrow"><span class="page-id" title="Page ID">MF-01</span> Member record</p>
       <h1 id="form-title">Your details</h1>
-      <p class="muted">Fill in your details for the register of the Grand Secretary. Fields marked * are required. Nothing is stored on this website: when you finish, you send the details yourself by email or WhatsApp.</p>
+      <p class="muted">Welcome. Please fill in your details for the membership register of the Grand Secretary. It takes about two minutes. Fields marked <span class="req">*</span> are required.</p>
+      <ol class="form-steps" aria-label="Sections of this form"><li>Personal details</li><li>Masonic details</li><li>Offices</li><li>Top rank</li></ol>
       <form id="self-form" class="self-form" novalidate>
-        <div class="form-grid">
-          <label>First name *<input name="firstName" autocomplete="given-name" required maxlength="80"></label>
-          <label>Last name *<input name="lastName" autocomplete="family-name" required maxlength="80"></label>
-          <label>Grand Lodge *<input name="grandLodge" required maxlength="140" value="National Grand Lodge of Greece"></label>
-          <label>Email<input name="email" type="email" autocomplete="email" maxlength="160"></label>
-          <label>Mobile<input name="phone" type="tel" autocomplete="tel" maxlength="40"></label>
-          <label>City<input name="city" autocomplete="address-level2" maxlength="100"></label>
-          <label>Country of residence *<input name="country" required maxlength="100" value="GREECE" autocomplete="off"></label>
-          <label>Saint Patrick Lodge *<select name="lodge" required></select></label>
-          <label id="lodge-other-label" hidden>Name of the other Saint Patrick Lodge *<input name="lodgeOther" maxlength="140"></label>
-          <label>Date of initiation *<input name="initiationDate" type="date" required value="2026-12-19"></label>
-          <label>Lodge office<input name="lodgeOffice" maxlength="100" placeholder="e.g. Worshipful Master"></label>
-          <label>Date appointed to Lodge office<input name="lodgeOfficeDate" type="date"></label>
-          <label>Grand Lodge office of Saint Patrick<input name="grandLodgeOffice" maxlength="100" placeholder="e.g. Grand Officer"></label>
-          <label>Date appointed to Grand Lodge office of Saint Patrick<input name="grandLodgeOfficeDate" type="date"></label>
-        </div>
+        <fieldset class="form-section">
+          <legend><span class="step-no">1</span> Personal details</legend>
+          <div class="form-grid">
+            <label>First name <span class="req">*</span><input name="firstName" autocomplete="given-name" required maxlength="80"></label>
+            <label>Last name <span class="req">*</span><input name="lastName" autocomplete="family-name" required maxlength="80"></label>
+            <label>Email<input name="email" type="email" autocomplete="email" maxlength="160" placeholder="name@example.com"></label>
+            <label>Mobile<input name="phone" type="tel" autocomplete="tel" maxlength="40" placeholder="+30 …"></label>
+            <label>City<input name="city" autocomplete="address-level2" maxlength="100"></label>
+            <label>Country of residence <span class="req">*</span><input name="country" required maxlength="100" value="GREECE" autocomplete="off"></label>
+          </div>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend><span class="step-no">2</span> Masonic details</legend>
+          <div class="form-grid">
+            <label>Grand Lodge <span class="req">*</span><input name="grandLodge" required maxlength="140" value="National Grand Lodge of Greece"></label>
+            <label>Saint Patrick Lodge <span class="req">*</span><select name="lodge" required></select></label>
+            <label id="lodge-other-label" hidden>Name of the other Saint Patrick Lodge <span class="req">*</span><input name="lodgeOther" maxlength="140"></label>
+            <label>Date of initiation <span class="req">*</span><input name="initiationDate" type="date" required value="2026-12-19"></label>
+          </div>
+        </fieldset>
+        <fieldset class="form-section">
+          <legend><span class="step-no">3</span> Offices <span class="optional">if any</span></legend>
+          <div class="form-grid">
+            <label>Lodge office<input name="lodgeOffice" maxlength="100" placeholder="e.g. Worshipful Master"></label>
+            <label>Date appointed to Lodge office<input name="lodgeOfficeDate" type="date"></label>
+            <label>Grand Lodge office of Saint Patrick<input name="grandLodgeOffice" maxlength="100" placeholder="e.g. Grand Officer"></label>
+            <label>Date appointed to Grand Lodge office of Saint Patrick<input name="grandLodgeOfficeDate" type="date"></label>
+          </div>
+        </fieldset>
+        <fieldset class="form-section top-rank">
+          <legend><span class="step-no">4</span> Top rank in a masonic body</legend>
+          <p class="question" id="gm-question">Do you hold, or have you held, the top rank of a masonic body, that is <strong>Grand Master</strong> or the highest title of that body? <span class="req">*</span></p>
+          <div class="choice-row" role="radiogroup" aria-labelledby="gm-question">
+            <label class="choice"><input type="radio" name="grandMaster" value="yes"> Yes</label>
+            <label class="choice"><input type="radio" name="grandMaster" value="no"> No</label>
+          </div>
+          <div id="gm-fields" class="form-grid" hidden>
+            <label>Exact title of the top rank <span class="req">*</span><input name="grandMasterTitle" maxlength="100" placeholder="e.g. Grand Master, Sovereign Grand Commander"></label>
+            <label>First year of your term <span class="req">*</span><input name="grandMasterYear" inputmode="numeric" maxlength="4" placeholder="e.g. 2019" autocomplete="off"></label>
+            <label class="span-2">Exact name of the masonic body <span class="req">*</span><input name="grandMasterBody" maxlength="140" placeholder="Write the full official name, e.g. Grand Lodge of …"></label>
+          </div>
+        </fieldset>
         <p id="form-error" class="error" role="alert" hidden></p>
-        <div class="dialog-actions"><button class="button primary" type="submit">Continue</button></div>
+        <div class="dialog-actions"><button class="button primary big" type="submit">Review my details →</button></div>
       </form>
+      <p class="privacy-line">🔒 Your details are encrypted on this phone before they are sent. Only the Grand Secretary can read them.</p>
     </section>
 
     <section id="send-step" class="panel self-form-card" aria-labelledby="send-title" hidden>
-      <p class="eyebrow">Member record</p>
+      <p class="eyebrow"><span class="page-id" title="Page ID">MF-02</span> Member record</p>
       <h1 id="send-title">Send your details</h1>
       <p id="send-intro" class="muted">Check your details, then send them to the Grand Secretary by email or WhatsApp.</p>
       <dl id="review" class="review-list"></dl>
