@@ -26,6 +26,11 @@
     sealScale: 100,
     leftSignatureScale: 100,
     rightSignatureScale: 100,
+    closingBold: false,
+    sealX: 0,
+    sealY: 0,
+    sealRound: false,
+    extraImages: [],
     leftName: "Sir Knight Paul Weldon Johnston, KGC",
     leftOffice: "GRAND COMMANDER",
     rightName: "Sir Knight Christian Amine, KGC",
@@ -1145,6 +1150,10 @@
       const output = $(`[data-scale-output="${key}"]`);
       if (output) output.value = `${Number(settings[key]) || 100}%`;
     }
+    for (const key of ["sealX", "sealY"]) {
+      const output = $(`[data-mm-output="${key}"]`);
+      if (output) output.value = `${Number(settings[key]) || 0} mm`;
+    }
   }
 
   function currentSettingsFromForm() {
@@ -1153,7 +1162,12 @@
       ...db.settings, ...values,
       nameSize: Number(values.nameSize || defaults.nameSize),
       ...Object.fromEntries(SCALE_KEYS.map((key) => [key, Number(values[key] || defaults[key])])),
-      images: { ...db.settings.images }
+      closingBold: builderForm.elements.closingBold.checked,
+      sealRound: builderForm.elements.sealRound.checked,
+      sealX: Number(values.sealX) || 0,
+      sealY: Number(values.sealY) || 0,
+      images: { ...db.settings.images },
+      extraImages: db.settings.extraImages || [],
     };
   }
 
@@ -1169,12 +1183,13 @@
     const opening = escapeHtml(settings.opening).replace(/\n/g, "<br>");
     const admission = escapeHtml(settings.admission);
     const closing = escapeHtml(settings.closing).replace(/\{registry\}/g, escapeHtml(registry));
-    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt;--text-scale:${scaleOf(settings, "textScale")};--head-scale:${Math.max(scaleOf(settings, "leftEmblemScale"), scaleOf(settings, "rightEmblemScale"))};--seal-scale:${scaleOf(settings, "sealScale")};--wm-scale:${scaleOf(settings, "watermarkScale")}">
+    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt;--text-scale:${scaleOf(settings, "textScale")};--head-scale:${Math.max(scaleOf(settings, "leftEmblemScale"), scaleOf(settings, "rightEmblemScale"))};--seal-scale:${scaleOf(settings, "sealScale")};--wm-scale:${scaleOf(settings, "watermarkScale")};--seal-x:${Number(settings.sealX) || 0}mm;--seal-y:${Number(settings.sealY) || 0}mm">
       <img class="cert-watermark" src="${escapeHtml(imageFor("watermark", settings))}" alt="">
       <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" style="--img-scale:${scaleOf(settings, "leftEmblemScale")}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" style="--img-scale:${scaleOf(settings, "rightEmblemScale")}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
-      <div class="cert-body"><p>${admission}</p><p class="cert-member-name">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p>${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
-      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
+      <div class="cert-body"><p>${admission}</p><p class="cert-member-name">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p class="cert-closing${settings.closingBold ? " bold" : ""}">${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
+      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal${settings.sealRound ? " round" : ""}" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal" draggable="false"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
+      ${(settings.extraImages || []).map((item) => `<img class="cert-extra${item.round ? " round" : ""}" data-extra="${escapeHtml(item.id)}" src="${escapeHtml(item.src)}" alt="" draggable="false" style="left:${Number(item.x)}%;top:${Number(item.y)}%;width:${Number(item.size)}mm;${item.round ? `height:${Number(item.size)}mm;` : ""}">`).join("")}
       ${sample ? '<span class="sample-tag">PREVIEW</span>' : ""}
     </article>`;
   }
@@ -1255,8 +1270,10 @@
   function hydrateBuilder() {
     for (const [key, value] of Object.entries(db.settings)) {
       const input = builderForm.elements.namedItem(key);
-      if (input && typeof value !== "object") input.value = value;
+      if (input?.type === "checkbox") input.checked = Boolean(value);
+      else if (input && typeof value !== "object") input.value = value;
     }
+    renderExtraList();
     $("#name-size-output").value = `${db.settings.nameSize} pt`;
     showScaleOutputs(db.settings);
     $$(".clear-image", builderForm).forEach((button) => button.remove());
@@ -1285,6 +1302,154 @@
     $("#name-size-output").value = `${settings.nameSize} pt`;
     showScaleOutputs(settings);
   }
+
+
+  // ---- Added images (for example a wax seal), moved and sized on the certificate ----
+  const WAX_SEAL = "./assets/green-wax-seal.webp";
+  const extraList = $("#extra-images");
+  const extraFields = {
+    size: { label: "Size of the circle", min: 10, max: 150, step: 1, unit: " mm" },
+    x: { label: "Left / right", min: 0, max: 100, step: 0.5, unit: "%" },
+    y: { label: "Up / down", min: 0, max: 100, step: 0.5, unit: "%" },
+  };
+
+  function renderExtraList() {
+    const items = db?.settings.extraImages || [];
+    extraList.innerHTML = items.map((item, index) => `
+      <div class="extra-image" data-extra-id="${escapeHtml(item.id)}">
+        <img src="${escapeHtml(item.src)}" alt="">
+        <div class="extra-controls">
+          <div class="extra-head"><span>Image ${index + 1}</span><button class="button ghost" type="button" data-extra-remove>Remove</button></div>
+          ${Object.entries(extraFields).map(([field, spec]) => `<label class="image-size">${spec.label}<input type="range" data-extra-field="${field}" min="${spec.min}" max="${spec.max}" step="${spec.step}" value="${Number(item[field])}"><output>${Number(item[field])}${spec.unit}</output></label>`).join("")}
+          <label class="check-option"><input type="checkbox" data-extra-field="round"${item.round ? " checked" : ""}> Cut as a circle</label>
+        </div>
+      </div>`).join("");
+  }
+
+  function extraById(id) {
+    return (db.settings.extraImages || []).find((item) => item.id === id);
+  }
+
+  extraList.addEventListener("input", (event) => {
+    const input = event.target.closest("[data-extra-field]");
+    if (!input) return;
+    const item = extraById(input.closest("[data-extra-id]").dataset.extraId);
+    if (!item) return;
+    const field = input.dataset.extraField;
+    if (field === "round") item.round = input.checked;
+    else {
+      item[field] = Number(input.value);
+      input.nextElementSibling.value = `${item[field]}${extraFields[field].unit}`;
+    }
+  });
+  extraList.addEventListener("change", () => saveState());
+  extraList.addEventListener("click", async (event) => {
+    const button = event.target.closest("[data-extra-remove]");
+    if (!button) return;
+    const id = button.closest("[data-extra-id]").dataset.extraId;
+    db.settings.extraImages = (db.settings.extraImages || []).filter((item) => item.id !== id);
+    await saveState();
+    renderExtraList();
+    renderBuilderPreview();
+    refreshCertificatePreview();
+    showToast("Image removed from the certificate.");
+  });
+
+  async function addExtraImage(src) {
+    db.settings.extraImages = [...(db.settings.extraImages || []), { id: crypto.randomUUID(), src, size: 40, x: 50, y: 50, round: true }];
+    try {
+      await saveState();
+    } catch {
+      db.settings.extraImages.pop();
+      return showToast("The image is too large for this browser's local storage.");
+    }
+    renderExtraList();
+    renderBuilderPreview();
+    refreshCertificatePreview();
+    showToast("Image added. Drag it on the preview or use the sliders to place it.");
+  }
+
+  $("#add-wax-seal").addEventListener("click", () => addExtraImage(WAX_SEAL));
+  $("[data-add-image]").addEventListener("change", async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    try {
+      await addExtraImage(await imageFileToDataUrl(file));
+    } catch (error) {
+      showToast(error.message || "Image could not be loaded.");
+    }
+  });
+
+  async function imageFileToDataUrl(file) {
+    if (!file.type.startsWith("image/")) throw new Error("Choose an image file.");
+    if (file.size > 8 * 1024 * 1024) throw new Error("Choose an image smaller than 8 MB.");
+    const bitmap = await createImageBitmap(file);
+    const scale = Math.min(1, 1000 / Math.max(bitmap.width, bitmap.height));
+    const canvas = document.createElement("canvas");
+    canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+    canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+    canvas.getContext("2d").drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+    bitmap.close();
+    const blob = await new Promise((resolve) => canvas.toBlob(resolve, "image/webp", .88));
+    if (!blob) throw new Error("The image could not be processed.");
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result);
+      reader.onerror = () => reject(new Error("The image could not be read."));
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  // Drag an added image or the bottom seal on the builder preview.
+  const builderPreview = $("#builder-preview");
+  builderPreview.addEventListener("dragstart", (event) => event.preventDefault());
+  builderPreview.addEventListener("pointerdown", (event) => {
+    const target = event.target.closest(".cert-extra, .cert-seal");
+    const sheet = target?.closest(".certificate-sheet");
+    if (!target || !sheet) return;
+    event.preventDefault();
+    const rect = sheet.getBoundingClientRect();
+    const isSeal = target.classList.contains("cert-seal");
+    const item = isSeal ? null : extraById(target.dataset.extra);
+    const startX = event.clientX;
+    const startY = event.clientY;
+    const sealStart = { x: Number(builderForm.elements.sealX.value) || 0, y: Number(builderForm.elements.sealY.value) || 0 };
+    const clamp = (value, min, max) => Math.min(max, Math.max(min, value));
+    target.setPointerCapture(event.pointerId);
+    const move = (moveEvent) => {
+      if (isSeal) {
+        const x = clamp(Math.round(sealStart.x + (moveEvent.clientX - startX) / rect.width * 297), -130, 130);
+        const y = clamp(Math.round(sealStart.y + (moveEvent.clientY - startY) / rect.height * 210), -170, 10);
+        builderForm.elements.sealX.value = x;
+        builderForm.elements.sealY.value = y;
+        sheet.style.setProperty("--seal-x", `${x}mm`);
+        sheet.style.setProperty("--seal-y", `${y}mm`);
+        showScaleOutputs(currentSettingsFromForm());
+      } else if (item) {
+        item.x = clamp(Math.round((moveEvent.clientX - rect.left) / rect.width * 200) / 2, 0, 100);
+        item.y = clamp(Math.round((moveEvent.clientY - rect.top) / rect.height * 200) / 2, 0, 100);
+        target.style.left = `${item.x}%`;
+        target.style.top = `${item.y}%`;
+      }
+    };
+    const stop = () => {
+      target.removeEventListener("pointermove", move);
+      target.removeEventListener("pointerup", stop);
+      target.removeEventListener("pointercancel", stop);
+      if (isSeal) {
+        renderBuilderPreview();
+        showToast("Seal moved. Press Save certificate design to keep it.");
+      } else {
+        renderExtraList();
+        renderBuilderPreview();
+        saveState();
+      }
+    };
+    target.addEventListener("pointermove", move);
+    target.addEventListener("pointerup", stop);
+    target.addEventListener("pointercancel", stop);
+  });
 
   builderForm.addEventListener("input", renderBuilderPreview);
   builderForm.addEventListener("change", async (event) => {
