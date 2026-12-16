@@ -20,8 +20,12 @@
     accent: "#00823f",
     nameSize: 34,
     textScale: 100,
-    emblemScale: 100,
-    signatureScale: 100,
+    leftEmblemScale: 100,
+    rightEmblemScale: 100,
+    watermarkScale: 100,
+    sealScale: 100,
+    leftSignatureScale: 100,
+    rightSignatureScale: 100,
     leftName: "Sir Knight Paul Weldon Johnston, KGC",
     leftOffice: "GRAND COMMANDER",
     rightName: "Sir Knight Christian Amine, KGC",
@@ -140,6 +144,15 @@
 
   function enterApp(state, key, record) {
     db = { ...emptyState(), ...state, settings: { ...structuredClone(defaults), ...(state.settings || {}), images: { ...((state.settings || {}).images || {}) } } };
+    // Designs saved with the earlier shared "emblems" and "signatures" sizes keep them.
+    const savedSettings = state.settings || {};
+    if (savedSettings.leftEmblemScale === undefined) {
+      const emblems = Number(savedSettings.emblemScale) || 100;
+      const signatures = Number(savedSettings.signatureScale) || 100;
+      Object.assign(db.settings, { leftEmblemScale: emblems, rightEmblemScale: emblems, sealScale: emblems, leftSignatureScale: signatures, rightSignatureScale: signatures });
+    }
+    delete db.settings.emblemScale;
+    delete db.settings.signatureScale;
     vaultKey = key;
     vaultRecord = record;
     // Members saved earlier with Ελλάδα or another spelling of Greece are corrected once.
@@ -671,10 +684,14 @@
   }
   $$(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
 
+  const SCALE_KEYS = ["textScale", "leftEmblemScale", "rightEmblemScale", "watermarkScale", "sealScale", "leftSignatureScale", "rightSignatureScale"];
+  const scaleOf = (settings, key) => (Number(settings[key]) || 100) / 100;
+
   function showScaleOutputs(settings) {
-    $("#text-scale-output").value = `${settings.textScale || 100}%`;
-    $("#emblem-scale-output").value = `${settings.emblemScale || 100}%`;
-    $("#signature-scale-output").value = `${settings.signatureScale || 100}%`;
+    for (const key of SCALE_KEYS) {
+      const output = $(`[data-scale-output="${key}"]`);
+      if (output) output.value = `${Number(settings[key]) || 100}%`;
+    }
   }
 
   function currentSettingsFromForm() {
@@ -682,9 +699,7 @@
     return {
       ...db.settings, ...values,
       nameSize: Number(values.nameSize || defaults.nameSize),
-      textScale: Number(values.textScale || defaults.textScale),
-      emblemScale: Number(values.emblemScale || defaults.emblemScale),
-      signatureScale: Number(values.signatureScale || defaults.signatureScale),
+      ...Object.fromEntries(SCALE_KEYS.map((key) => [key, Number(values[key] || defaults[key])])),
       images: { ...db.settings.images }
     };
   }
@@ -701,22 +716,48 @@
     const opening = escapeHtml(settings.opening).replace(/\n/g, "<br>");
     const admission = escapeHtml(settings.admission);
     const closing = escapeHtml(settings.closing).replace(/\{registry\}/g, escapeHtml(registry));
-    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt;--text-scale:${(Number(settings.textScale) || 100) / 100};--emblem-scale:${(Number(settings.emblemScale) || 100) / 100};--sig-scale:${(Number(settings.signatureScale) || 100) / 100}">
+    return `<article class="certificate-sheet" style="--cert-accent:${escapeHtml(settings.accent)};--member-name-size:${Number(settings.nameSize) || 34}pt;--text-scale:${scaleOf(settings, "textScale")};--head-scale:${Math.max(scaleOf(settings, "leftEmblemScale"), scaleOf(settings, "rightEmblemScale"))};--seal-scale:${scaleOf(settings, "sealScale")};--wm-scale:${scaleOf(settings, "watermarkScale")}">
       <img class="cert-watermark" src="${escapeHtml(imageFor("watermark", settings))}" alt="">
-      <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" alt=""></header>
+      <header class="cert-head"><img src="${escapeHtml(imageFor("leftEmblem", settings))}" style="--img-scale:${scaleOf(settings, "leftEmblemScale")}" alt=""><h2>${escapeHtml(settings.heading)}</h2><img src="${escapeHtml(imageFor("rightEmblem", settings))}" style="--img-scale:${scaleOf(settings, "rightEmblemScale")}" alt=""></header>
       <div><p class="cert-address">${escapeHtml(settings.salutation)}</p><p class="cert-opening">${opening}</p></div>
       <div class="cert-body"><p>${admission}</p><p class="cert-member-name">${escapeHtml(memberName)}</p><p>of <strong class="cert-lodge">${escapeHtml(lodge)}</strong></p><p>Given on ${escapeHtml(date)}, Anno Domini.</p><p>${closing.replace(/\{registry\}/g, escapeHtml(registry))}</p></div>
-      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
+      <footer class="cert-footer"><div class="cert-signatory"><img src="${escapeHtml(imageFor("leftSignature", settings))}" style="--img-scale:${scaleOf(settings, "leftSignatureScale")}" alt=""><strong>${escapeHtml(settings.leftName)}</strong><span>${escapeHtml(settings.leftOffice)}</span></div><img class="cert-seal" src="${escapeHtml(imageFor("seal", settings))}" alt="Order seal"><div class="cert-signatory"><img src="${escapeHtml(imageFor("rightSignature", settings))}" style="--img-scale:${scaleOf(settings, "rightSignatureScale")}" alt=""><strong>${escapeHtml(settings.rightName)}</strong><span>${escapeHtml(settings.rightOffice)}</span></div></footer>
       ${sample ? '<span class="sample-tag">PREVIEW</span>' : ""}
     </article>`;
   }
 
   // Previews use the printed A4 layout, scaled down to the width available.
   const paperPreview = (markup) => `<div class="paper-preview"><div class="paper-scale">${markup}</div></div>`;
+  // If a diploma is too tall for one A4 page (long name, large images), its letters are
+  // made smaller, 5% at a time, until it fits. Returns the letter scale that was used.
+  function sheetOverflows(sheet) {
+    const footer = $(".cert-footer", sheet);
+    const bottomPadding = parseFloat(getComputedStyle(sheet).paddingBottom) || 0;
+    return footer.offsetTop + footer.offsetHeight > sheet.clientHeight - bottomPadding + 1;
+  }
+  function autoFitSheet(sheet) {
+    let scale = parseFloat(sheet.style.getPropertyValue("--text-scale")) || 1;
+    for (let step = 0; step < 20 && scale > 0.5 && sheetOverflows(sheet); step += 1) {
+      scale = Math.round((scale - 0.05) * 100) / 100;
+      sheet.style.setProperty("--text-scale", String(scale));
+    }
+    return scale;
+  }
+
   function fitPaperPreviews() {
     $$(".paper-preview").forEach((box) => {
       const page = box.firstElementChild;
       if (!page || !box.clientWidth) return;
+      const sheet = $(".certificate-sheet", page);
+      if (sheet) {
+        const wanted = parseFloat(sheet.style.getPropertyValue("--text-scale")) || 1;
+        const used = autoFitSheet(sheet);
+        const note = box.closest(".preview-panel")?.querySelector(".fit-note");
+        if (note) {
+          note.hidden = used >= wanted;
+          note.textContent = `Too big for one A4 page, so the letters are shown at ${Math.round(used * 100)}% instead of ${Math.round(wanted * 100)}%. Make an image or the letters smaller to avoid this.`;
+        }
+      }
       const scale = box.clientWidth / page.offsetWidth;
       page.style.transform = `scale(${scale})`;
       box.style.height = `${page.offsetHeight * scale}px`;
@@ -740,12 +781,21 @@
     const members = db.members.filter((member) => selected.has(member.id));
     if (!members.length) return;
     const root = $("#print-root");
+    // Each diploma is measured in a hidden A4 preview first, so it can be fitted to the page.
+    const measure = document.createElement("div");
+    measure.style.cssText = "position:absolute;left:-10000px;top:0;width:1200px;visibility:hidden";
+    document.body.append(measure);
     root.replaceChildren(...members.map((member) => {
+      const markup = certificateMarkup(member);
+      measure.innerHTML = paperPreview(markup);
+      const textScale = autoFitSheet($(".certificate-sheet", measure));
       const page = document.createElement("section");
       page.className = "print-page";
-      page.innerHTML = certificateMarkup(member);
+      page.innerHTML = markup;
+      $(".certificate-sheet", page).style.setProperty("--text-scale", String(textScale));
       return page;
     }));
+    measure.remove();
     window.print();
   });
 
