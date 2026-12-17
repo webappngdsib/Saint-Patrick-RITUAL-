@@ -1566,8 +1566,31 @@
     return scale;
   }
 
+  // Emblems keep their true shape in every view, print and PDF: the box takes the image's own
+  // proportions, and "Cut as a circle" is used only for (almost) square images, so a design
+  // that is not round, such as two circles side by side, is never cropped.
+  function lockEmblem(img) {
+    const apply = () => {
+      if (!img.naturalWidth || !img.naturalHeight) return;
+      const ratio = aspectOf(img);
+      img.style.aspectRatio = String(ratio);
+      if (img.classList.contains("round") && Math.abs(ratio - 1) > 0.08) {
+        img.classList.remove("round");
+        img.classList.add("round-skipped");
+        if (img.classList.contains("cert-extra")) img.style.height = "auto";
+        const note = img.closest("#builder-preview") && $("#round-note");
+        if (note) note.hidden = false;
+      }
+    };
+    if (img.complete) apply(); else img.addEventListener("load", apply, { once: true });
+  }
+  function lockEmblems(root) {
+    root.querySelectorAll(".cert-head img, .cert-seal, .cert-extra").forEach(lockEmblem);
+  }
+
   function fitPaperPreviews() {
     $$(".paper-preview").forEach((box) => {
+      lockEmblems(box);
       const page = box.firstElementChild;
       if (!page || !box.clientWidth) return;
       const sheet = $(".certificate-sheet", page);
@@ -1654,10 +1677,13 @@
       const page = document.createElement("section");
       page.className = "print-page";
       page.innerHTML = markup;
+      lockEmblems(page);
       $(".certificate-sheet", page).style.setProperty("--text-scale", String(textScale));
       return page;
     }));
     measure.remove();
+    await waitForImages(root);
+    lockEmblems(root);
     window.print();
   });
 
@@ -1770,6 +1796,7 @@
         stage.innerHTML = paperPreview(certificateMarkup(member));
         const sheet = $(".certificate-sheet", stage);
         await waitForImages(stage);
+        lockEmblems(stage);
         autoFitSheet(sheet);
         await prepareSheetForCanvas(sheet, 2.5);
         const canvas = await window.html2canvas(sheet, { scale: 2.5, backgroundColor: "#fffdf7", useCORS: true, logging: false, windowWidth: 1400, windowHeight: 1000, scrollX: 0, scrollY: 0 });
@@ -1874,6 +1901,8 @@
   function renderBuilderPreview() {
     if (!db || !builderForm) return;
     const settings = currentSettingsFromForm();
+    const roundNote = $("#round-note");
+    if (roundNote) roundNote.hidden = true;
     $("#builder-preview").innerHTML = paperPreview(certificateMarkup({ firstName: "Sample", lastName: "Sir Knight", registry: "12001", lodge: "Athenian Shamrock Lodge", initiationDate: "2026-12-19" }, settings, true));
     fitPaperPreviews();
     $("#name-size-output").value = `${settings.nameSize} pt`;
