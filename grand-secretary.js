@@ -1342,18 +1342,36 @@
     if (/^69\d{8}$/.test(digits)) digits = `30${digits}`;
     return digits;
   }
+  const SAINT_PATRICK_LIVE_URL = "https://webappngdsib.github.io/St-Patrick/";
+  function membershipMessage(first, link, language, existing = false) {
+    if (language === "el") {
+      return `${first ? `Αγαπητέ Αδελφέ ${first},` : "Αγαπητέ Αδελφέ,"}\n\n${existing ? "Παρακαλούμε ελέγξτε και συμπληρώστε τα στοιχεία σας στο μητρώο μελών της Μεγάλης Στοάς του Τεκτονικού Τάγματος του Αγίου Πατρικίου." : "Σας προσκαλούμε να εγγραφείτε στο μητρώο μελών της Μεγάλης Στοάς του Τεκτονικού Τάγματος του Αγίου Πατρικίου."}\n\nΑνοίξτε τον παρακάτω σύνδεσμο, συμπληρώστε τα στοιχεία σας και πατήστε «Send to the Grand Secretary» στο τέλος της φόρμας. Τα στοιχεία σας αποστέλλονται κρυπτογραφημένα:\n\n${link}\n\nΕιδική ζωντανή σελίδα του Τάγματος:\n${SAINT_PATRICK_LIVE_URL}\n\nΜε αδελφικούς χαιρετισμούς,\nΟ Μέγας Γραμματεύς`;
+    }
+    return `${first ? `Dear Brother ${first},` : "Dear Brother,"}\n\n${existing ? "Please check and complete your membership details for the Grand Lodge of the Masonic Order of Saint Patrick." : "You are invited to register in the membership register of the Grand Lodge of the Masonic Order of Saint Patrick."}\n\nPlease open this link, fill in your details and press "Send to the Grand Secretary" at the end. Your details are sent encrypted:\n\n${link}\n\nSpecial live page of the Order:\n${SAINT_PATRICK_LIVE_URL}\n\nWith fraternal greetings,\nThe Grand Secretary`;
+  }
   let sendMessage = "";
+  let sendMember = null;
+  function refreshSendMessage() {
+    if (!sendMember) return;
+    const member = sendMember;
+    const language = $("#send-language").value;
+    sendMessage = membershipMessage(member.firstName, memberFormLink(member), language, true);
+    const subject = language === "el" ? "Τα στοιχεία μέλους σας - Τάγμα Αγίου Πατρικίου" : "Your membership details - Order of Saint Patrick";
+    $("#send-link-email").href = `mailto:${encodeURIComponent(member.email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(sendMessage)}`;
+    $("#send-link-whatsapp").href = `https://wa.me/${whatsappNumber(member.phone)}?text=${encodeURIComponent(sendMessage)}`;
+    $("#send-message-preview").textContent = sendMessage;
+    $("#send-message-preview").lang = language;
+  }
   function openSendDialog(member) {
     if (!member) return;
-    const link = memberFormLink(member);
-    sendMessage = `Dear ${member.firstName},\n\nPlease check and complete your membership details for the Grand Secretary of the Order of Saint Patrick, then press Send at the end of the form:\n\n${link}`;
+    sendMember = member;
     $("#send-title").textContent = `Send the member form to ${fullName(member)}`;
-    $("#send-link").value = link;
-    $("#send-link-email").href = `mailto:${encodeURIComponent(member.email || "")}?subject=${encodeURIComponent("Your membership details - Order of Saint Patrick")}&body=${encodeURIComponent(sendMessage)}`;
-    $("#send-link-whatsapp").href = `https://wa.me/${whatsappNumber(member.phone)}?text=${encodeURIComponent(sendMessage)}`;
+    $("#send-link").value = memberFormLink(member);
+    refreshSendMessage();
     $("#send-link-status").textContent = member.email || member.phone ? "" : "No email or mobile is saved for this member, so choose the recipient when the email or WhatsApp opens.";
     $("#send-dialog").showModal();
   }
+  $("#send-language").addEventListener("change", refreshSendMessage);
   $("#send-link-copy").addEventListener("click", () => copyText(sendMessage, $("#send-link-status"), "Message with the link copied."));
 
   // GS-15: invite a new member by WhatsApp with the registration link.
@@ -1369,14 +1387,15 @@
     return query ? `${FORM_URL}?${query}` : FORM_URL;
   }
   function waDefaultMessage() {
-    const first = $("#wa-first").value.trim();
-    return `${first ? `Dear ${first},` : "Greetings,"}\n\nYou are invited to register in the membership register of the Grand Lodge of the Masonic Order of Saint Patrick.\n\nPlease open this link, fill in your details and press "Send to the Grand Secretary" at the end. It takes about two minutes and your details are sent encrypted:\n\n${waLink()}\n\nWith fraternal greetings,\nThe Grand Secretary`;
+    return membershipMessage($("#wa-first").value.trim(), waLink(), $("#wa-language").value);
   }
   function refreshWaMessage() {
     if (!waMessageEdited) $("#wa-message").value = waDefaultMessage();
   }
   $("#wa-invite-button").addEventListener("click", () => {
+    const language = $("#wa-language").value;
     $("#wa-form").reset();
+    $("#wa-language").value = language;
     waMessageEdited = false;
     $("#wa-error").hidden = true;
     $("#wa-status").textContent = "";
@@ -1385,6 +1404,12 @@
     $("#wa-first").focus();
   });
   ["#wa-first", "#wa-last"].forEach((selector) => $(selector).addEventListener("input", refreshWaMessage));
+  $("#wa-language").addEventListener("change", () => {
+    waMessageEdited = false;
+    $("#wa-message").lang = $("#wa-language").value;
+    $("#wa-status").textContent = "";
+    refreshWaMessage();
+  });
   $("#wa-message").addEventListener("input", () => { waMessageEdited = true; });
   $("#wa-form").addEventListener("submit", (event) => {
     event.preventDefault();
@@ -2220,5 +2245,6 @@ document.querySelectorAll(".page-back").forEach((btn) => btn.addEventListener("c
   if (history.length > 1 && ref && new URL(ref).origin === location.origin) history.back();
   else location.href = "./index.html";
 }));
+
 
 
