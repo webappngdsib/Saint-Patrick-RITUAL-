@@ -49,6 +49,7 @@
   let db = null;
   let selected = new Set();
   let toastTimer;
+  let localSaveQueue = Promise.resolve();
 
   const screen = $("#vault-screen");
   const appScreen = $("#app-screen");
@@ -136,7 +137,14 @@
   async function saveState() {
     if (!db || !vaultKey) return;
     stampChanges();
-    await sealState(db);
+    if (syncUrl()) {
+      writeSync({ dirty: true });
+      if (syncPushing) syncAgain = true;
+    }
+    const stateToSave = db;
+    const save = localSaveQueue.catch(() => {}).then(() => sealState(stateToSave));
+    localSaveQueue = save;
+    await save;
     if (syncUrl()) {
       writeSync({ dirty: true });
       pushSync();
@@ -239,6 +247,8 @@
     const merged = new Map();
     for (const member of remote.members || []) if (!deleted.has(member.id)) merged.set(member.id, { ...member });
     const added = new Set();
+    const aliases = new Map();
+    const normal = value => String(value || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
     for (const member of local.members || []) {
       if (deleted.has(member.id)) continue;
       const other = merged.get(member.id);
@@ -246,8 +256,16 @@
         if ((member.updatedAt || 0) > (other.updatedAt || 0)) merged.set(member.id, { ...member });
         continue;
       }
-      const name = fullName(member).toLocaleLowerCase();
-      if ([...merged.values()].some((entry) => fullName(entry).toLocaleLowerCase() === name)) continue;
+      const name = normal(fullName(member));
+      const matches = [...merged.values()].filter(entry => normal(fullName(entry)) === name
+        && (!entry.email || !member.email || normal(entry.email) === normal(member.email)));
+      if (matches.length === 1) {
+        const canonical = matches[0];
+        aliases.set(member.id, canonical.id);
+        const newer = (member.updatedAt || 0) > (canonical.updatedAt || 0);
+        merged.set(canonical.id, { ...(newer ? canonical : member), ...(newer ? member : canonical), id: canonical.id, registry: canonical.registry });
+        continue;
+      }
       merged.set(member.id, { ...member });
       added.add(member.id);
     }
@@ -265,7 +283,7 @@
     return {
       ...remote,
       formKeys,
-      lodgeOfficers: SaintPatrickOfficers.merge(remote.lodgeOfficers, local.lodgeOfficers),
+      lodgeOfficers: Object.fromEntries(Object.entries(SaintPatrickOfficers.merge(remote.lodgeOfficers, local.lodgeOfficers)).map(([key, appointment]) => [key, { ...appointment, memberId: aliases.get(appointment.memberId) || appointment.memberId }])),
       members,
       deleted: [...deleted],
       settings: localSettings ? local.settings : remote.settings,
@@ -292,10 +310,6 @@
         if (db.syncToken !== syncToken) { db.syncToken = syncToken; await sealState(db); }
         return pushSync();
       }
-      if (remote.version === local.version && remote.record.salt === vaultRecord?.salt) {
-        if (!db.syncToken) db.syncToken = syncToken;
-        return local.dirty ? pushSync() : setSyncStatus("ok");
-      }
       let opened;
       try {
         opened = await openState(remote.record, passphrase);
@@ -303,9 +317,9 @@
         syncToken = null;
         return setSyncStatus("error", "The online register was saved with a different passphrase. Lock the register and open it with the passphrase of the online register.");
       }
-      const neverSynced = local.version === undefined || local.salt !== remote.record.salt;
-      const keepLocal = neverSynced ? db.members.length > 0 : Boolean(local.dirty);
-      const next = keepLocal ? mergeStates(opened.state, db) : opened.state;
+      await localSaveQueue;
+      const next = mergeStates(opened.state, db);
+      const keepLocal = JSON.stringify(next) !== JSON.stringify(opened.state);
       syncToken = opened.state.syncToken || syncToken;
       next.syncToken = syncToken;
       localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
@@ -331,15 +345,13 @@
     if (remote.record.salt !== vaultRecord?.salt) throw Object.assign(new Error("The passphrase was changed on another computer. Lock the register and open it with the new passphrase."), { sync: "error" });
     const clear = await crypto.subtle.decrypt({ name: "AES-GCM", iv: fromB64(remote.record.iv) }, vaultKey, fromB64(remote.record.ciphertext));
     const state = JSON.parse(dec.decode(clear));
-    const next = mergeLocal ? mergeStates(state, db) : state;
-    writeSync({ version: remote.version, salt: remote.record.salt });
-    if (mergeLocal) {
-      enterApp(next, vaultKey, vaultRecord);
-      await sealState(db);
-    } else {
-      localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
-      enterApp(next, vaultKey, remote.record);
-    }
+    await localSaveQueue;
+    const next = mergeStates(state, db);
+    const changed = JSON.stringify(next) !== JSON.stringify(state);
+    writeSync({ version: remote.version, salt: remote.record.salt, dirty: changed });
+    enterApp(next, vaultKey, remote.record);
+    if (changed) await sealState(db);
+    else localStorage.setItem(VAULT_KEY, JSON.stringify(remote.record));
   }
 
   async function pushSync() {
@@ -349,13 +361,16 @@
     setSyncStatus("busy");
     try {
       for (let round = 0; round < 6; round += 1) {
+        await localSaveQueue;
         syncAgain = false;
+        const sentRecord = vaultRecord;
         const result = await syncFetch(null, {
-          action: "save", token: syncToken, baseVersion: readSync().version || 0, record: vaultRecord,
+          action: "save", token: syncToken, baseVersion: readSync().version || 0, record: sentRecord,
           members: db.members.length, device: navigator.userAgent.slice(0, 120),
         });
         if (result.ok) {
-          writeSync({ version: result.version, salt: vaultRecord.salt, dirty: syncAgain });
+          syncAgain = syncAgain || vaultRecord !== sentRecord;
+          writeSync({ version: result.version, salt: sentRecord.salt, dirty: syncAgain });
           if (!syncAgain) return setSyncStatus("ok");
         } else if (result.conflict) {
           await pullSync(true);
@@ -434,6 +449,11 @@
       return;
     }
     if (!formReport) { text.textContent = "Member forms: checking the Google Sheet…"; return; }
+    const syncButton = $("#sync-button");
+    if (syncButton?.dataset.sync === "ok" && (formReport.error || formReport.locked || formReport.conflicts)) {
+      syncButton.textContent = "Register synced • forms need attention";
+      syncButton.title = "The encrypted register is synced, but some registrations are still waiting. Read the member forms notice below.";
+    }
     const time = new Date(formReport.at).toLocaleTimeString([], { hour: "2-digit", minute: "2-digit" });
     if (formReport.error) {
       box.classList.add("warn");
@@ -596,6 +616,10 @@
       if (meta.version > (readSync().version || 0)) {
         await pullSync(false);
         showToast("Register updated with changes from another computer.");
+        if (readSync().dirty) {
+          await pushSync();
+          if (readSync().dirty) return;
+        }
       }
       setSyncStatus("ok");
       await afterSyncReady();

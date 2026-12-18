@@ -14,7 +14,11 @@
     if (saved) {
       const member = members.find(entry => entry.id === saved.memberId);
       if (member) return { memberId: member.id, name: fullName(member), status: "registered" };
-      if (saved.memberId) return { memberId: "", name: saved.name || "Member removed from register", status: "missing" };
+      if (saved.memberId) {
+        const matches = saved.name ? members.filter(entry => normalize(fullName(entry)) === normalize(saved.name)) : [];
+        if (matches.length === 1) return { memberId: matches[0].id, name: fullName(matches[0]), status: "registered" };
+        return { memberId: "", name: saved.name || "Member removed from register", status: "missing" };
+      }
       return { memberId: "", name: "", status: "vacant" };
     }
     const name = normalize(lodge) === "athenian shamrock lodge" ? initialNames[roles.indexOf(role)] || "" : "";
