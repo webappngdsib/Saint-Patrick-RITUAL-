@@ -1349,6 +1349,22 @@
     }
     return `Invitation\n\nStrictly personal invitation from the Grand Commander, Sir Knight Paul Weldon Johnston, KGC.\n\nThe degree will be conferred for the establishment of Athenian Shamrock Lodge in Greece.\n\n${first ? `Dear Brother ${first},` : "Dear Brother,"}\n\n${existing ? "Please check and complete your membership details for the Grand Lodge of the Masonic Order of Saint Patrick." : "You are invited to register in the membership register of the Grand Lodge of the Masonic Order of Saint Patrick."}\n\nPlease open this link, fill in your details and press "Send to the Grand Secretary" at the end. Your details are sent encrypted:\n\n${link}\n\nSpecial live page of the Order:\n${SAINT_PATRICK_LIVE_URL}\n\nWith fraternal greetings,\nThe Grand Secretary`;
   }
+  function businessWhatsappUrl(phone, message) {
+    const params = new URLSearchParams();
+    if (phone) params.set("phone", phone);
+    params.set("text", message);
+    if (/Android/i.test(navigator.userAgent)) {
+      const fallback = new URL(location.href);
+      fallback.hash = "whatsapp-business-help";
+      return "intent://send?" + params.toString() + "#Intent;scheme=whatsapp;package=com.whatsapp.w4b;S.browser_fallback_url=" + encodeURIComponent(fallback.href) + ";end";
+    }
+    return "https://web.whatsapp.com/send?" + params.toString();
+  }
+  function openBusinessWhatsapp(phone, message) {
+    const url = businessWhatsappUrl(phone, message);
+    if (/Android/i.test(navigator.userAgent)) location.href = url;
+    else window.open(url, "_blank", "noopener");
+  }
   let sendMessage = "";
   let sendMember = null;
   function refreshSendMessage() {
@@ -1358,7 +1374,7 @@
     sendMessage = membershipMessage(member.firstName, memberFormLink(member), language, true);
     const subject = language === "el" ? "Τα στοιχεία μέλους σας - Τάγμα Αγίου Πατρικίου" : "Your membership details - Order of Saint Patrick";
     $("#send-link-email").href = `mailto:${encodeURIComponent(member.email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(sendMessage)}`;
-    $("#send-link-whatsapp").href = `https://wa.me/${whatsappNumber(member.phone)}?text=${encodeURIComponent(sendMessage)}`;
+    $("#send-link-whatsapp").href = businessWhatsappUrl(whatsappNumber(member.phone), sendMessage);
     $("#send-message-preview").textContent = sendMessage;
     $("#send-message-preview").lang = language;
   }
@@ -1438,7 +1454,7 @@
   });
   $("#wa-choose-recipient").addEventListener("click", () => {
     const message = $("#wa-message").value.trim() || waDefaultMessage();
-    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+    openBusinessWhatsapp("", message);
     $("#wa-status").textContent = "Choose the brother in WhatsApp, review the invitation and press Send there.";
   });
   $("#wa-invite-button").addEventListener("click", () => {
@@ -1474,7 +1490,7 @@
     }
     error.hidden = true;
     const message = $("#wa-message").value.trim() || waDefaultMessage();
-    window.open(`https://wa.me/${number}?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+    openBusinessWhatsapp(number, message);
     $("#wa-status").textContent = number ? `WhatsApp opened for +${number}. Press Send there.` : "WhatsApp opened. Choose the contact and press Send there.";
   });
   $("#wa-copy").addEventListener("click", () => copyText($("#wa-message").value.trim() || waDefaultMessage(), $("#wa-status"), "Message with the link copied."));
@@ -2018,16 +2034,17 @@
   // downloaded and the app opens with a message, so it can be attached there.
   async function sendPdfWith(app) {
     if (!pdfFile) return;
-    if (canSharePdf() && await sharePdf()) return;
+    if (app !== "whatsapp" && canSharePdf() && await sharePdf()) return;
     downloadPdf();
     const subject = encodeURIComponent(`Certificates ${pdfFile.name.replace(/\.pdf$/, "")}`);
     const body = encodeURIComponent(pdfText());
     const urls = {
-      whatsapp: `https://wa.me/?text=${body}`,
+      whatsapp: businessWhatsappUrl("", pdfText()),
       gmail: `https://mail.google.com/mail/?view=cm&fs=1&su=${subject}&body=${body}`,
       email: `mailto:?subject=${subject}&body=${body}`,
     };
-    if (app === "email") location.href = urls.email;
+    if (app === "whatsapp") openBusinessWhatsapp("", pdfText());
+    else if (app === "email") location.href = urls.email;
     else window.open(urls[app], "_blank", "noopener");
     $("#pdf-status").textContent = `${pdfFile.name} was saved in Downloads. Attach it in ${app === "whatsapp" ? "WhatsApp with 📎" : app === "gmail" ? "Gmail with the paper clip" : "the email"} and send.`;
   }
