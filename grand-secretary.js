@@ -1784,8 +1784,8 @@
     if (name === "builder") renderBuilderPreview();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
-  $(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
-  $("[data-open-lodge-officers]").forEach(link => link.addEventListener("click", event => {
+  $$(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
+  $$("[data-open-lodge-officers]").forEach(link => link.addEventListener("click", event => {
     event.preventDefault();
     location.hash = "officers";
     if (db) openView("officers");
