@@ -758,6 +758,7 @@
     hydrateBuilder();
     refreshMemberTable();
     refreshCertificatePreview();
+    if (location.hash === "#officers") openView("officers");
   }
 
   vaultForm.addEventListener("submit", async (event) => {
@@ -1729,7 +1730,20 @@
     if (name === "builder") renderBuilderPreview();
     window.scrollTo({ top: 0, behavior: "smooth" });
   }
-  $$(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
+  $(".tab").forEach((tab) => tab.addEventListener("click", () => openView(tab.dataset.view)));
+  $("[data-open-lodge-officers]").forEach(link => link.addEventListener("click", event => {
+    event.preventDefault();
+    location.hash = "officers";
+    if (db) openView("officers");
+    else {
+      $("#officers-unlock-note").textContent = "Enter your existing register passphrase above. The Lodge officers page will open after unlocking. / Πληκτρολογήστε τον κωδικό του μητρώου. Μετά το άνοιγμα θα εμφανιστούν οι Αξιωματικοί Στοών.";
+      vaultPass.focus();
+    }
+  }));
+  window.addEventListener("hashchange", () => {
+    if (db && location.hash === "#officers") openView("officers");
+  });
+
 
   const SCALE_KEYS = ["textScale", "leftEmblemScale", "rightEmblemScale", "watermarkScale", "sealScale", "leftSignatureScale", "rightSignatureScale"];
   const scaleOf = (settings, key) => (Number(settings[key]) || 100) / 100;
