@@ -414,7 +414,7 @@
     $("#forms-check").hidden = !syncUrl();
     if (!syncUrl()) {
       box.classList.add("warn");
-      text.textContent = "Member forms (QR code and WhatsApp link) reach this register only through the Google Sheet. Online sync is off on this device: press Online sync above and set it up, then the forms arrive here by themselves.";
+      text.textContent = "Member forms and email registrations reach this register through the Google Sheet. Online sync is off on this device: press Online sync above and set it up, then the forms arrive here by themselves.";
       return;
     }
     if (!formReport) { text.textContent = "Member forms: checking the Google Sheet…"; return; }
@@ -428,6 +428,8 @@
     if (formReport.added) parts.push(`${formReport.added} new member${formReport.added === 1 ? "" : "s"} added`);
     if (formReport.updated) parts.push(`${formReport.updated} member${formReport.updated === 1 ? "" : "s"} updated`);
     if (formReport.names.length) parts[parts.length - 1] += ` (${formReport.names.join(", ")}) with a green star ★`;
+    if (formReport.skipped) parts.push(`${formReport.skipped} email registration${formReport.skipped === 1 ? "" : "s"} already present (unchanged)`);
+    if (formReport.conflicts) parts.push(`${formReport.conflicts} email registration${formReport.conflicts === 1 ? " needs" : "s need"} review: matching name or email has different details; kept in the queue`);
     if (formReport.damaged) parts.push(`${formReport.damaged} damaged form${formReport.damaged === 1 ? " was" : "s were"} removed`);
     let message = `Member forms checked at ${time}: ${parts.length ? parts.join(", ") + "." : formReport.locked ? "" : "no new forms are waiting."}`;
     if (formReport.locked) {
@@ -473,6 +475,22 @@
       values.grandMasterBody = yes ? String(raw.grandMasterBody ?? "").trim().slice(0, 140) : "";
       values.grandMasterYear = yes && /^\d{4}$/.test(year) ? year : "";
     }
+    // Email imports only add new members. Existing records keep their edits and number.
+    // Do not match different people on a shared email or an identical name alone.
+    if (raw?.source === "email") {
+      const normal = (text) => String(text || "").normalize("NFKC").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+      const name = normal(fullName(values));
+      const email = normal(values.email);
+      if (!email || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !/^[a-f0-9]{64}$/.test(raw.emailSourceId || "")) return null;
+      if (db.members.some((entry) => entry.emailSourceId === raw.emailSourceId)) return "skipped";
+      const matches = db.members.filter((entry) => normal(fullName(entry)) === name || normal(entry.email) === email);
+      if (matches.length) {
+        return matches.length === 1 && normal(fullName(matches[0])) === name && normal(matches[0].email) === email ? "skipped" : "conflict";
+      }
+      values.emailSourceId = raw.emailSourceId;
+      values.emailReceivedAt = String(raw.emailReceivedAt || "").slice(0, 40);
+      values.registrationSource = "email";
+    }
     const name = fullName(values).toLocaleLowerCase();
     const member = db.members.find((entry) => fullName(entry).toLocaleLowerCase() === name);
     if (member) {
@@ -495,11 +513,15 @@
       let updated = 0;
       let locked = 0;
       let damaged = 0;
+      let skipped = 0;
+      let conflicts = 0;
       for (const submission of result.submissions || []) {
         const opened = await openSubmission(submission.payload);
         if (opened.keep) { locked += 1; continue; }
-        done.push(submission.id);
         const outcome = opened.drop ? null : applyFormRecord(opened.record, submission.receivedAt);
+        if (outcome === "conflict") { conflicts += 1; continue; }
+        done.push(submission.id);
+        if (outcome === "skipped") { skipped += 1; continue; }
         if (outcome === "added") added += 1;
         if (outcome === "updated") updated += 1;
         if (outcome) names.push(fullName(opened.record)); else damaged += 1;
@@ -511,8 +533,11 @@
         // Remove the forms from the Google Sheet only once the register holding them is online.
         if (!(await waitForPush())) throw new Error("the register with the new members could not be saved online yet");
       }
-      if (done.length) await syncFetch(null, { action: "ack", token: syncToken, ids: done });
-      formReport = { at: Date.now(), added, updated, locked, damaged, names };
+      if (done.length) {
+        if (!(await waitForPush())) throw new Error("save the register online before acknowledging registrations");
+        await syncFetch(null, { action: "ack", token: syncToken, ids: done });
+      }
+      formReport = { at: Date.now(), added, updated, locked, damaged, skipped, conflicts, names };
       if (added || updated) showToast(`Member form: ${[added && `${added} new member${added === 1 ? "" : "s"}`, updated && `${updated} updated`].filter(Boolean).join(", ")} (${names.join(", ")}).`);
     } catch (error) {
       formReport = { at: Date.now(), error: error.message && error.message !== "Failed to fetch" ? error.message : "no connection" };
@@ -2131,3 +2156,4 @@ document.querySelectorAll(".page-back").forEach((btn) => btn.addEventListener("c
   if (history.length > 1 && ref && new URL(ref).origin === location.origin) history.back();
   else location.href = "./index.html";
 }));
+
