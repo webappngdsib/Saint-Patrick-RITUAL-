@@ -26,9 +26,6 @@
     if (!roles.includes(role) || !normalize(lodge)) throw new Error("Choose a Lodge and office.");
     const member = members.find(entry => entry.id === memberId);
     if (memberId && !member) throw new Error("This member is no longer in the register. Choose another member.");
-    if (memberId && roles.some(other => other !== role && resolve(assignments, members, lodge, other).memberId === memberId)) {
-      throw new Error("This member already holds another office in this Lodge. Clear that office first.");
-    }
     return { ...assignments, [keyFor(lodge, role)]: { lodge, role, memberId: memberId || "", name: member ? fullName(member) : "", updatedAt: now } };
   }
   // Merge each office independently, including explicit vacancies. An old device

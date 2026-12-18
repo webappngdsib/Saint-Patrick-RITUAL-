@@ -17,7 +17,9 @@ assert.equal(model.resolve({}, members, 'Limerick Lodge', 'Knight Commander').st
 let state = model.assign({}, members, lodge, 'Knight Commander', '', 100);
 assert.equal(model.resolve(state, members, lodge, 'Knight Commander').status, 'vacant');
 state = model.assign(state, members, lodge, 'Junior Warden', 'four', 101);
-assert.throws(() => model.assign(state, members, lodge, 'Sentinel', 'four', 102), /already holds/);
+const combined = model.assign(state, members, lodge, 'Sentinel', 'four', 102);
+assert.equal(model.resolve(combined, members, lodge, 'Sentinel').memberId, 'four');
+assert.equal(model.resolve(combined, members, lodge, 'Junior Warden').memberId, 'four');
 assert.throws(() => model.assign(state, members, lodge, 'Registrar', 'unknown', 102), /no longer/);
 assert.equal(model.resolve(state, [], lodge, 'Junior Warden').status, 'missing');
 const otherLodge = model.assign({}, members, 'Limerick Lodge', 'Sentinel', 'four', 102);
