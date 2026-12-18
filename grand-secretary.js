@@ -251,6 +251,7 @@
     return {
       ...remote,
       formKeys,
+      lodgeOfficers: SaintPatrickOfficers.merge(remote.lodgeOfficers, local.lodgeOfficers),
       members,
       deleted: [...deleted],
       settings: localSettings ? local.settings : remote.settings,
@@ -1034,6 +1035,71 @@
     ["Eri Lodge T.I.", "2024", "England"],
     ["Eolas Lodge T.I.", "2024", "Scotland"]
   ];
+  function refreshLodgeOfficers() {
+    if (!db) return;
+    const model = SaintPatrickOfficers;
+    const chooser = $("#officer-lodge");
+    const current = chooser.value || "ATHENIAN SHAMROCK LODGE";
+    const lodges = new Map();
+    for (const name of [...SAINT_PATRICK_LODGES.map(([name]) => name), ...distinctValues("lodge"), ...Object.values(db.lodgeOfficers || {}).map(value => value.lodge)]) {
+      if (model.normalize(name) && !lodges.has(model.normalize(name))) lodges.set(model.normalize(name), name);
+    }
+    chooser.replaceChildren(...[...lodges.values()].map(name => new Option(name, name)));
+    chooser.value = lodges.get(model.normalize(current)) || "ATHENIAN SHAMROCK LODGE";
+    const lodge = chooser.value;
+    $("#officer-lodge-title").textContent = lodge;
+    const members = [...db.members].sort((a, b) => {
+      const aLocal = model.normalize(a.lodge) === model.normalize(lodge);
+      const bLocal = model.normalize(b.lodge) === model.normalize(lodge);
+      return Number(bLocal) - Number(aLocal) || fullName(a).localeCompare(fullName(b));
+    });
+    const rows = model.roles.map((role, index) => {
+      const assigned = model.resolve(db.lodgeOfficers, members, lodge, role);
+      const row = document.createElement("tr");
+      const number = document.createElement("td"); number.textContent = String(index + 1);
+      const office = document.createElement("th"); office.scope = "row"; office.textContent = role;
+      const cell = document.createElement("td");
+      const select = document.createElement("select");
+      select.dataset.officerRole = role;
+      select.setAttribute("aria-label", `${role} — ${lodge}`);
+      select.append(new Option("— Vacant / choose a member —", ""));
+      if (assigned.status === "pending" || assigned.status === "missing") {
+        const pending = new Option(`${assigned.name} — ${assigned.status === "missing" ? "no longer registered" : "not yet linked to a registered member"}`, "__pending__");
+        pending.disabled = true; select.append(pending);
+      }
+      for (const member of members) select.append(new Option(`${fullName(member)} · ${member.registry || ""}${member.lodge ? ` · ${member.lodge}` : ""}`, member.id));
+      select.value = assigned.memberId || (assigned.name ? "__pending__" : "");
+      cell.append(select); row.append(number, office, cell);
+      return row;
+    });
+    $("#officers-body").replaceChildren(...rows);
+  }
+  $("#officer-lodge").addEventListener("change", () => {
+    $("#officers-status").textContent = "";
+    refreshLodgeOfficers();
+  });
+  let savingOfficer = false;
+  $("#officers-body").addEventListener("change", async (event) => {
+    const select = event.target.closest("[data-officer-role]");
+    if (!select || !db || savingOfficer) return;
+    const status = $("#officers-status");
+    const previous = db.lodgeOfficers;
+    try {
+      db.lodgeOfficers = SaintPatrickOfficers.assign(db.lodgeOfficers || {}, db.members, $("#officer-lodge").value, select.dataset.officerRole, select.value, Date.now());
+      savingOfficer = true;
+      $$("#officers-body select").forEach(input => { input.disabled = true; });
+      status.textContent = "Saving officers…";
+      await saveState();
+      status.textContent = syncUrl() ? "Officer saved in the encrypted register. Online sync will send the change." : "Officer saved in the encrypted register on this device. Enable Online sync to use it on other computers.";
+    } catch (error) {
+      db.lodgeOfficers = previous;
+      status.textContent = error.message || "The officer could not be saved. Please try again.";
+    } finally {
+      savingOfficer = false;
+      refreshLodgeOfficers();
+    }
+  });
+
   const OTHER_LODGE = "__other__";
   const lodgeSelect = memberForm.elements.lodge;
   const lodgeOther = memberForm.elements.lodgeOther;
@@ -1157,16 +1223,12 @@
     ["Graham John", "Hancock", "Grand Pursuivant"],
     ["Simon David", "Robinson", "Grand Pursuivant"]
   ].map((row) => row.join("\t")).join("\n");
-  // Officers of Athenian Shamrock Lodge. Names already in the register are spelled the
-  // same as in the Grand Officers list, so those members are updated, not added twice.
+  // Current Athenian Shamrock Lodge officers supplied by the Grand Secretary.
   const LODGE_OFFICERS = [
     ["First name", "Last name", "Lodge office", "Saint Patrick Lodge", "Grand Lodge", "Country of residence"],
-    ["Paul Weldon", "Johnston (KGC)", "Knight Commander", "ATHENIAN SHAMROCK LODGE"],
-    ["Paul Stephen", "Hollebone", "Priest", "ATHENIAN SHAMROCK LODGE"],
-    ["Ioannis", "Benetatos", "Senior Warden", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
-    ["Tony", "Lewis", "Junior Warden", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
-    ["Simon Edwin", "Polkinghorne (KGC)", "Master of Ceremonies", "ATHENIAN SHAMROCK LODGE"],
-    ["Dimitrios", "Skiadopoulos", "Deacon and Sentinel", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"]
+    ["Dimitrios", "Skiadopoulos", "Knight Commander", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
+    ["Anastasios", "Albanis", "Priest", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"],
+    ["Spyridon", "Doukas", "Senior Warden", "ATHENIAN SHAMROCK LODGE", "National Grand Lodge of Greece", "GREECE"]
   ].map((row) => row.join("\t")).join("\n");
 
   function parseRows(text) {
@@ -1437,6 +1499,7 @@
     $("#select-visible").checked = allVisibleSelected;
     updateSelectionControls();
     refreshDatalists();
+    refreshLodgeOfficers();
   }
 
   function refreshDatalists() {
@@ -1514,6 +1577,7 @@
       view.classList.toggle("active", active);
     });
     fitPaperPreviews();
+    if (name === "officers") refreshLodgeOfficers();
     if (name === "certificates") refreshCertificatePreview();
     if (name === "builder") renderBuilderPreview();
     window.scrollTo({ top: 0, behavior: "smooth" });
@@ -2156,4 +2220,5 @@ document.querySelectorAll(".page-back").forEach((btn) => btn.addEventListener("c
   if (history.length > 1 && ref && new URL(ref).origin === location.origin) history.back();
   else location.href = "./index.html";
 }));
+
 
