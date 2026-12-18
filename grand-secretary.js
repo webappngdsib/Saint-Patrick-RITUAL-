@@ -1349,6 +1349,49 @@
     }
     return `Invitation\n\nStrictly personal invitation from the Grand Commander, Sir Knight Paul Weldon Johnston, KGC.\n\nThe degree will be conferred for the establishment of Athenian Shamrock Lodge in Greece.\n\n${first ? `Dear Brother ${first},` : "Dear Brother,"}\n\n${existing ? "Please check and complete your membership details for the Grand Lodge of the Masonic Order of Saint Patrick." : "You are invited to register in the membership register of the Grand Lodge of the Masonic Order of Saint Patrick."}\n\nPlease open this link, fill in your details and press "Send to the Grand Secretary" at the end. Your details are sent encrypted:\n\n${link}\n\nSpecial live page of the Order:\n${SAINT_PATRICK_LIVE_URL}\n\nWith fraternal greetings,\nThe Grand Secretary`;
   }
+  function admissionNotice(language) {
+    return language === "el" ? "Ανακοίνωση Εργασιών για την Εισδοχή σας στο Τάγμα του Αγίου Πατρικίου\n\nΑγαπητέ Αδελφέ,\n\nΚατ' εντολή του Μεγάλου Διοικητή, Ιππότη Paul Weldon Johnston, KGC, σας απευθύνω την ειδική αυτή πρόσκληση και ενημέρωση.\n\nΚαλείστε, με τεκτονική ένδυση (μαύρο κοστούμι, γραβάτα και λευκό πουκάμισο), να προσέλθετε αύριο, Σάββατο 19 Δεκεμβρίου, στις 12:00, στο Τεκτονικό Μέγαρο Ιονίων Νήσων, στην Πόλη της Κέρκυρας (τοποθεσία: https://maps.app.goo.gl/fgtmt5k9JdnefNMR7?g_st=ac), προκειμένου να λάβετε τη μύηση του βαθμού.\n\nΜε αδελφικούς χαιρετισμούς,\nΔημήτριος Σκιαδόπουλος" : "Notice of Proceedings for Your Admission to the Masonic Order of Saint Patrick\n\nDear Brother,\n\nBy command of the Grand Commander, Sir Knight Paul Weldon Johnston, KGC, I extend this special invitation and notice to you.\n\nYou are requested to attend in Masonic dress (black suit, tie and white shirt) tomorrow, Saturday 19 December, at 12:00, at the Masonic Hall of the Ionian Islands in Corfu Town (location: https://maps.app.goo.gl/fgtmt5k9JdnefNMR7?g_st=ac), to receive the degree.\n\nWith fraternal greetings,\nDimitrios Skiadopoulos";
+  }
+  const WA_BANNER_URL = "./assets/athenian-shamrock-banner.jpg";
+  let waBannerFile = null;
+  let waBannerLoading = null;
+  function prepareWaBanner() {
+    if (waBannerLoading) return waBannerLoading;
+    waBannerLoading = fetch(WA_BANNER_URL).then(response => {
+      if (!response.ok) throw new Error("Banner could not be loaded.");
+      return response.blob();
+    }).then(blob => {
+      waBannerFile = new File([blob], "Athenian-Shamrock-Lodge.jpg", { type: "image/jpeg" });
+      let supported = false;
+      try { supported = Boolean(navigator.share && navigator.canShare?.({ files: [waBannerFile] })); } catch {}
+      ["wa", "send"].forEach(prefix => {
+        $("#" + prefix + "-share-banner").disabled = !supported;
+        $("#" + prefix + "-banner-status").textContent = supported
+          ? "Ready. Choose WhatsApp Business in the share menu. Check that the message is included before sending."
+          : "File sharing is not available here. Download the banner, copy the message and attach the image in WhatsApp Business.";
+      });
+    }).catch(() => {
+      ["wa", "send"].forEach(prefix => {
+        $("#" + prefix + "-banner-status").textContent = "The banner could not be loaded. Try again after refreshing the page.";
+      });
+      waBannerLoading = null;
+    });
+    return waBannerLoading;
+  }
+  async function shareWaBanner(prefix) {
+    const status = $("#" + prefix + "-banner-status");
+    if (!waBannerFile) return;
+    const message = prefix === "wa" ? ($("#wa-message").value.trim() || waDefaultMessage()) : sendMessage;
+    try {
+      // The file is already loaded: invoke sharing during this user's click.
+      await navigator.share({ files: [waBannerFile], text: message, title: "Athenian Shamrock Lodge" });
+      status.textContent = "Share request completed. Check the recipient, image and message in WhatsApp Business.";
+    } catch (error) {
+      if (error?.name !== "AbortError") status.textContent = "Sharing failed. Download the banner, copy the message and attach the image in WhatsApp Business.";
+    }
+  }
+  $("#wa-share-banner").addEventListener("click", () => shareWaBanner("wa"));
+  $("#send-share-banner").addEventListener("click", () => shareWaBanner("send"));
   function businessWhatsappUrl(phone, message) {
     const params = new URLSearchParams();
     if (phone) params.set("phone", phone);
@@ -1371,8 +1414,11 @@
     if (!sendMember) return;
     const member = sendMember;
     const language = $("#send-language").value;
-    sendMessage = membershipMessage(member.firstName, memberFormLink(member), language, true);
-    const subject = language === "el" ? "Τα στοιχεία μέλους σας - Τάγμα Αγίου Πατρικίου" : "Your membership details - Order of Saint Patrick";
+    const admission = $("#send-message-type").value === "admission";
+    sendMessage = admission ? admissionNotice(language) : membershipMessage(member.firstName, memberFormLink(member), language, true);
+    $("#send-link").hidden = admission;
+    $("#send-link-label").hidden = admission;
+    const subject = admission ? (language === "el" ? "Ανακοίνωση Εργασιών για την Εισδοχή σας στο Τάγμα του Αγίου Πατρικίου" : "Notice of Proceedings for Your Admission to the Masonic Order of Saint Patrick") : (language === "el" ? "Τα στοιχεία μέλους σας - Τάγμα Αγίου Πατρικίου" : "Your membership details - Order of Saint Patrick");
     $("#send-link-email").href = `mailto:${encodeURIComponent(member.email || "")}?subject=${encodeURIComponent(subject)}&body=${encodeURIComponent(sendMessage)}`;
     $("#send-link-whatsapp").href = businessWhatsappUrl(whatsappNumber(member.phone), sendMessage);
     $("#send-message-preview").textContent = sendMessage;
@@ -1385,9 +1431,11 @@
     $("#send-link").value = memberFormLink(member);
     refreshSendMessage();
     $("#send-link-status").textContent = member.email || member.phone ? "" : "No email or mobile is saved for this member, so choose the recipient when the email or WhatsApp opens.";
+    prepareWaBanner();
     $("#send-dialog").showModal();
   }
   $("#send-language").addEventListener("change", refreshSendMessage);
+  $("#send-message-type").addEventListener("change", refreshSendMessage);
   $("#send-link-copy").addEventListener("click", () => copyText(sendMessage, $("#send-link-status"), "Message with the link copied."));
 
   // GS-15: invite a new member by WhatsApp with the registration link.
@@ -1403,7 +1451,7 @@
     return query ? `${FORM_URL}?${query}` : FORM_URL;
   }
   function waDefaultMessage() {
-    return membershipMessage($("#wa-first").value.trim(), waLink(), $("#wa-language").value);
+    return $("#wa-message-type").value === "admission" ? admissionNotice($("#wa-language").value) : membershipMessage($("#wa-first").value.trim(), waLink(), $("#wa-language").value);
   }
   function refreshWaMessage() {
     if (!waMessageEdited) $("#wa-message").value = waDefaultMessage();
@@ -1459,13 +1507,16 @@
   });
   $("#wa-invite-button").addEventListener("click", () => {
     const language = $("#wa-language").value;
+    const messageType = $("#wa-message-type").value;
     $("#wa-form").reset();
+    $("#wa-message-type").value = messageType;
     $("#wa-language").value = language;
     waMessageEdited = false;
     $("#wa-error").hidden = true;
     $("#wa-status").textContent = "";
     refreshWaMessage();
     refreshContactPicker();
+    prepareWaBanner();
     waDialog.showModal();
     $("#wa-first").focus();
   });
@@ -1473,6 +1524,11 @@
   $("#wa-language").addEventListener("change", () => {
     waMessageEdited = false;
     $("#wa-message").lang = $("#wa-language").value;
+    $("#wa-status").textContent = "";
+    refreshWaMessage();
+  });
+  $("#wa-message-type").addEventListener("change", () => {
+    waMessageEdited = false;
     $("#wa-status").textContent = "";
     refreshWaMessage();
   });
