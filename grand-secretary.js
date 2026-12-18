@@ -1392,6 +1392,55 @@
   function refreshWaMessage() {
     if (!waMessageEdited) $("#wa-message").value = waDefaultMessage();
   }
+  function refreshContactPicker() {
+    const supported = window.isSecureContext && typeof navigator.contacts?.select === "function";
+    $("#wa-contact-picker").disabled = !supported;
+    $("#wa-contacts-help").textContent = supported
+      ? "Choose one contact to fill in their name and number. Only the contact you select is shared with this page."
+      : "This browser cannot open your phone contacts. Try Chrome on Android, type a number, or use Choose contact in WhatsApp.";
+    $("#wa-contact-numbers-label").hidden = true;
+    $("#wa-contact-numbers").replaceChildren();
+  }
+  $("#wa-contact-picker").addEventListener("click", async () => {
+    const button = $("#wa-contact-picker");
+    const help = $("#wa-contacts-help");
+    if (!window.isSecureContext || typeof navigator.contacts?.select !== "function") return;
+    button.disabled = true;
+    try {
+      // Call directly from the click: the system picker requires user activation.
+      const [contact] = await navigator.contacts.select(["name", "tel"], { multiple: false });
+      if (!contact) return;
+      const names = (contact.name || []).filter(value => typeof value === "string" && value.trim());
+      const name = (names[0] || "").trim().split(/\s+/);
+      if (names.length) {
+        $("#wa-first").value = name.shift().slice(0, 80);
+        $("#wa-last").value = name.join(" ").slice(0, 80);
+      }
+      const numbers = [...new Set((contact.tel || []).filter(value => typeof value === "string").map(value => value.trim()).filter(value => /[0-9]/.test(value)))];
+      const chooser = $("#wa-contact-numbers");
+      chooser.replaceChildren();
+      $("#wa-phone").value = "";
+      $("#wa-contact-numbers-label").hidden = numbers.length < 2;
+      if (numbers.length === 1) $("#wa-phone").value = numbers[0].slice(0, 30);
+      if (numbers.length > 1) chooser.replaceChildren(new Option("Choose a number…", ""), ...numbers.map(number => new Option(number, number)));
+      help.textContent = numbers.length > 1 ? "This contact has several numbers. Choose the number they use for WhatsApp."
+        : numbers.length ? "Contact selected. Check the name and number, then open WhatsApp to send the invitation."
+        : "No number was shared for this contact. Type a mobile number or choose the recipient in WhatsApp.";
+      $("#wa-error").hidden = true;
+      refreshWaMessage();
+    } catch (error) {
+      if (error?.name !== "AbortError") help.textContent = "Contacts could not be opened. You can type the number or choose the contact in WhatsApp.";
+    } finally { button.disabled = false; }
+  });
+  $("#wa-contact-numbers").addEventListener("change", () => {
+    $("#wa-phone").value = $("#wa-contact-numbers").value.slice(0, 30);
+    $("#wa-error").hidden = true;
+  });
+  $("#wa-choose-recipient").addEventListener("click", () => {
+    const message = $("#wa-message").value.trim() || waDefaultMessage();
+    window.open(`https://wa.me/?text=${encodeURIComponent(message)}`, "_blank", "noopener");
+    $("#wa-status").textContent = "Choose the brother in WhatsApp, review the invitation and press Send there.";
+  });
   $("#wa-invite-button").addEventListener("click", () => {
     const language = $("#wa-language").value;
     $("#wa-form").reset();
@@ -1400,6 +1449,7 @@
     $("#wa-error").hidden = true;
     $("#wa-status").textContent = "";
     refreshWaMessage();
+    refreshContactPicker();
     waDialog.showModal();
     $("#wa-first").focus();
   });
@@ -2245,6 +2295,7 @@ document.querySelectorAll(".page-back").forEach((btn) => btn.addEventListener("c
   if (history.length > 1 && ref && new URL(ref).origin === location.origin) history.back();
   else location.href = "./index.html";
 }));
+
 
 
 
