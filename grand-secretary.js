@@ -188,11 +188,25 @@
 
   async function syncFetch(query, body) {
     const url = syncUrl();
-    const response = body
-      ? await fetch(url, { method: "POST", body: JSON.stringify(body) })
-      : await fetch(`${url}${url.includes("?") ? "&" : "?"}${query}&t=${Date.now()}`);
-    if (!response.ok) throw new Error(`The Google Sheet answered ${response.status}.`);
-    return response.json();
+    if (!url) throw Object.assign(new Error("Online sync is off. Open Online sync and choose Use this address."), { sync: "off" });
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 45000);
+    try {
+      const response = body
+        ? await fetch(url, { method: "POST", body: JSON.stringify(body), signal: controller.signal })
+        : await fetch(url + (url.includes("?") ? "&" : "?") + query + "&t=" + Date.now(), { signal: controller.signal, cache: "no-store" });
+      if (!response.ok) throw Object.assign(new Error("The Google Sheet answered HTTP " + response.status + ". Check the deployment access and try again."), { sync: "error" });
+      let result;
+      try { result = await response.json(); }
+      catch { throw Object.assign(new Error("The sync address returned a page instead of register data. Use the /exec address and check that the deployment allows access for Anyone."), { sync: "error" }); }
+      if (!result || typeof result.ok !== "boolean") throw Object.assign(new Error("The sync address did not return a valid register response."), { sync: "error" });
+      return result;
+    } catch (error) {
+      if (error.sync) throw error;
+      throw Object.assign(new Error(error.name === "AbortError"
+        ? "The Google Sheet did not answer within 45 seconds. Changes remain on this device. Press Sync now to check again."
+        : "This browser could not reach the Google Sheet. Changes remain on this device. Check your connection and the saved /exec address, then press Sync now."), { sync: "offline" });
+    } finally { clearTimeout(timeout); }
   }
 
   async function deriveSyncToken(passphrase) {
@@ -261,7 +275,7 @@
 
   async function syncAfterUnlock(passphrase) {
     await syncAfterUnlockInner(passphrase);
-    if (syncToken) afterSyncReady();
+    if (syncToken) await afterSyncReady();
   }
 
   async function syncAfterUnlockInner(passphrase) {
@@ -351,6 +365,7 @@
             : result.error || "The Google Sheet refused the register.");
         }
       }
+      setSyncStatus("offline", "The online register changed repeatedly while saving. Your changes remain on this device. Press Sync now to retry.");
     } catch (error) {
       setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
     } finally {
@@ -559,16 +574,31 @@
   }
 
   async function checkRemote(manual = false) {
-    if (!db || !syncUrl() || !syncToken || syncPushing) return;
-    if (readSync().dirty) { await pushSync(); if (manual) await afterSyncReady(); return; }
+    if (!db) return;
+    if (!syncUrl()) { if (manual) setSyncStatus("off"); return; }
+    if (!syncToken) {
+      if (sessionPassphrase) await syncAfterUnlock(sessionPassphrase);
+      else if (manual) setSyncStatus("error", "Lock and reopen the existing register to initialise its sync connection.");
+      return;
+    }
+    if (syncPushing) {
+      if (manual) setSyncStatus("busy", "A save is already in progress. Your changes remain on this device until it completes.");
+      return;
+    }
+    if (readSync().dirty) {
+      await pushSync();
+      if (manual && !readSync().dirty) await afterSyncReady();
+      return;
+    }
     try {
       const meta = await syncFetch("meta=1");
-      if (meta.ok && meta.version > (readSync().version || 0)) {
+      if (!meta.ok) throw Object.assign(new Error(meta.error || "The Google Sheet refused the sync check."), { sync: "error" });
+      if (meta.version > (readSync().version || 0)) {
         await pullSync(false);
         showToast("Register updated with changes from another computer.");
       }
       setSyncStatus("ok");
-      if (manual) await afterSyncReady(); else afterSyncReady();
+      await afterSyncReady();
     } catch (error) {
       setSyncStatus(error.sync || "offline", error.sync ? error.message : "");
     }
