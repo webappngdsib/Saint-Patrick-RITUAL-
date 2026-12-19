@@ -25,3 +25,13 @@ assert(html.includes('Δεν έχει οριστεί'));
 assert(!html.includes('Other Lodge'));
 assert(!/[\\/:*?"<>|]/.test(doc.fileName('Test / Lodge').replace(/\.pdf$/,'')));
 console.log('Officer documents: eight roles, Lodge isolation, registry numbers, missing members, Athens date and safe HTML passed.');
+
+assert.equal(model.recorderName,'Sir Knight Christian Amine, KGC');
+assert.equal(model.recorderOffice,'GRAND RECORDER');
+assert(html.includes('class="commander"'));
+assert(html.includes('Sir Knight Christian Amine, KGC'));
+assert(!html.includes('Δημήτριος Σκιαδόπουλος'));
+const configured = doc.createModel({...db,settings:{rightName:'Official Recorder <Name>',rightOffice:'GRAND RECORDER'}},'Test Lodge',officers,x=>x);
+const configuredHtml = doc.markup(configured,{},'https://example.test/');
+assert(configuredHtml.includes('Official Recorder &lt;Name&gt;'));
+console.log('Official Grand Recorder footer, configurable identity and Knight Commander emphasis passed.');
