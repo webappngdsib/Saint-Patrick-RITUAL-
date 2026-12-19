@@ -76,6 +76,7 @@
     return Number.isNaN(date.valueOf()) ? value : new Intl.DateTimeFormat("en-GB", { day: "numeric", month: "long", year: "numeric" }).format(date);
   };
   const fullName = (member) => [member.firstName, member.lastName].filter(Boolean).join(" ");
+  const tableMemberName = member => [member.firstName, member.lastName].map(SaintPatrickMembers.properName).filter(Boolean).join(" ");
 
   // Fonts for the member's name on the certificate. Font 6 is the default for
   // everyone. Fonts 13 and 14 are for every member. Font 7 is for Grand Masters only: the member must be
@@ -1649,6 +1650,28 @@
     showToast(`${result.members.length} member${result.members.length === 1 ? "" : "s"} imported${result.updates.length ? `, ${result.updates.length} updated` : ""}.`);
   });
 
+  $("#export-excel-button").addEventListener("click", () => {
+    if (!db?.members.length) return;
+    try {
+      const members = [...db.members].sort((a, b) => (Number(a.registry) || 0) - (Number(b.registry) || 0));
+      const data = SaintPatrickMembers.workbook(members);
+      const blob = new Blob([data], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" });
+      const url = URL.createObjectURL(blob);
+      const link = document.createElement("a");
+      const today = new Date();
+      const date = [today.getFullYear(), String(today.getMonth()+1).padStart(2,"0"), String(today.getDate()).padStart(2,"0")].join("-");
+      link.href = url;
+      link.download = "Saint-Patrick-Members-" + date + ".xlsx";
+      document.body.append(link);
+      link.click();
+      link.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 30000);
+      showToast("All " + members.length + " members exported to Excel.");
+    } catch (error) {
+      showToast("Excel export failed: " + (error.message || "please try again"));
+    }
+  });
+
   function distinctValues(key) {
     return [...new Set(db.members.map((member) => member[key]).filter(Boolean))].sort((a, b) => a.localeCompare(b));
   }
@@ -1686,17 +1709,18 @@
     body.replaceChildren();
     for (const member of list) {
       const row = document.createElement("tr");
-      row.innerHTML = `<td><input type="checkbox" aria-label="Select ${escapeHtml(fullName(member))}" data-select-member="${escapeHtml(member.id)}" ${selected.has(member.id) ? "checked" : ""}></td>
+      row.innerHTML = `<td><input type="checkbox" aria-label="Select ${escapeHtml(tableMemberName(member))}" data-select-member="${escapeHtml(member.id)}" ${selected.has(member.id) ? "checked" : ""}></td>
         <td><span class="registry-chip">${escapeHtml(member.registry)}</span></td>
-        <td class="member-cell"><strong>${escapeHtml(fullName(member))}${member.viaForm ? `<span class="form-star" title="Registered by the member with the QR code form${member.formReceivedAt ? ` on ${escapeHtml(formatDate(member.formReceivedAt.slice(0, 10)))}` : ""}" aria-label="Registered with the QR code form">★</span>` : ""}</strong><small>${escapeHtml(member.email || "")}</small></td>
+        <td class="member-cell"><strong>${escapeHtml(tableMemberName(member))}${member.viaForm ? `<span class="form-star" title="Registered by the member with the QR code form${member.formReceivedAt ? ` on ${escapeHtml(formatDate(member.formReceivedAt.slice(0, 10)))}` : ""}" aria-label="Registered with the QR code form">★</span>` : ""}</strong><small>${escapeHtml(member.email || "")}</small></td>
         <td>${escapeHtml(member.lodge)}</td><td>${escapeHtml(member.grandLodge)}</td><td>${escapeHtml([member.city, member.country].filter(Boolean).join(", "))}</td>
         <td>${escapeHtml(formatDate(member.initiationDate))}</td><td class="office-lines">${member.lodgeOffice ? `${escapeHtml(member.lodgeOffice)}${member.lodgeOfficeDate ? ` · ${escapeHtml(member.lodgeOfficeDate.slice(0, 4))}` : ""}` : "—"}<br>${member.grandLodgeOffice ? `${escapeHtml(member.grandLodgeOffice)}${member.grandLodgeOfficeDate ? ` · ${escapeHtml(member.grandLodgeOfficeDate.slice(0, 4))}` : ""}` : ""}${isGrandMaster(member) ? `<br><span class="gm-badge">${escapeHtml((member.grandMasterTitle || "Grand Master").toUpperCase())}</span> ${escapeHtml(member.grandMasterBody)} · from ${escapeHtml(member.grandMasterYear)}` : ""}</td>
-        <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(fullName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button" type="button" title="Send the member form" aria-label="Send the member form to ${escapeHtml(fullName(member))}" data-send="${escapeHtml(member.id)}">✉</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(fullName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;
+        <td><div class="row-actions"><button class="icon-button" type="button" title="Edit member" aria-label="Edit ${escapeHtml(tableMemberName(member))}" data-edit="${escapeHtml(member.id)}">✎</button><button class="icon-button" type="button" title="Send the member form" aria-label="Send the member form to ${escapeHtml(tableMemberName(member))}" data-send="${escapeHtml(member.id)}">✉</button><button class="icon-button danger" type="button" title="Delete member" aria-label="Delete ${escapeHtml(tableMemberName(member))}" data-delete="${escapeHtml(member.id)}">×</button></div></td>`;
       body.append(row);
     }
     $("#empty-state").hidden = list.length > 0;
     $("#table-summary").textContent = `Showing ${list.length} of ${db.members.length} members`;
     $("#member-count").textContent = String(db.members.length);
+    $("#export-excel-button").disabled = db.members.length === 0;
     const allVisibleSelected = list.length > 0 && list.every((member) => selected.has(member.id));
     $("#select-visible").checked = allVisibleSelected;
     updateSelectionControls();
