@@ -1,0 +1,31 @@
+const assert=require('node:assert/strict');
+const messages=require('../lodge-officer-messages.js');
+const officers=require('../lodge-officers.js');
+const members=[{id:'one',firstName:'Test',lastName:'Officer',phone:'+30 690 000 0000'},{id:'two',firstName:'Second',lastName:'Officer',phone:''}];
+let state=officers.assign({},members,'Test Lodge','Knight Commander','one',1);
+state=officers.assign(state,members,'Test Lodge','Priest','one',2);
+state=officers.assign(state,members,'Test Lodge','Deacon','two',3);
+state=officers.assign(state,members,'Other Lodge','Sentinel','two',4);
+const number=value=>value.replace(/\D/g,'');
+const model=messages.council({members,lodgeOfficers:state},'Test Lodge',officers,x=>x,number);
+assert.equal(model.rows.length,8);
+assert.equal(model.recipients.length,2);
+assert.equal(model.recipients.filter(r=>r.phone).length,1);
+assert.deepEqual(model.recipients[0].roles,['Knight Commander','Priest']);
+assert.equal(model.rows[7].status,'vacant');
+for(const language of ['el','en']){
+ const text=messages.roster(model,language);
+ assert(text.includes('Knight Commander: Test Officer'));
+ assert(text.includes('Deacon: Second Officer'));
+ assert(!text.includes('+306900000000'));
+ assert(!text.includes('Other Lodge'));
+ const personal=messages.personal(model.recipients[0],text,language);
+ assert(personal.includes('Knight Commander / Priest'));
+ assert(personal.includes(text));
+}
+const missing=messages.council({members:[],lodgeOfficers:state},'Test Lodge',officers,x=>x,number);
+assert.equal(missing.recipients.length,0);
+assert(messages.roster(missing,'en').includes('register link pending'));
+const invalid=messages.council({members:[{...members[0],phone:'123'}],lodgeOfficers:state},'Test Lodge',officers,x=>x,number);
+assert.equal(invalid.recipients[0].phone,'');
+console.log('Officer WhatsApp: Lodge isolation, role deduplication, missing contacts, invalid phones, Greek/English and full council text passed.');

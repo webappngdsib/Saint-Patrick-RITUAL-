@@ -1,17 +1,19 @@
 <!doctype html>
 <html lang="el"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Officer document — synthetic test preview</title>
-<link rel="stylesheet" href="../grand-secretary.css?v=46">
+<link rel="stylesheet" href="../grand-secretary.css?v=48">
 <script defer src="../assets/vendor/html2canvas-1.4.1.min.js"></script>
 <script defer src="../assets/vendor/jspdf-2.5.1.umd.min.js"></script>
 <script defer src="../lodge-officers.js?v=41"></script>
 <script defer src="../officers-document.js?v=47"></script>
-</head><body><main class="shell"><h1>Officer document test preview</h1><p>Synthetic data only. This page does not connect to or change the member register.</p><button class="button primary" id="preview" type="button">Preview test document</button></main>
+<script defer src="../lodge-officer-messages.js?v=48"></script>
+</head><body><main class="shell"><h1>Officer document test preview</h1><p>Synthetic data only. This page does not connect to or change the member register.</p><button class="button primary" id="preview" type="button">Preview test document</button><button class="button" id="messages" type="button">Preview officer WhatsApp messages</button></main>
 <script>
 addEventListener('DOMContentLoaded',()=>{
- const members=[{id:'test',firstName:'Δοκιμαστικό',lastName:'Ονοματεπώνυμο',registry:'TEST01'}];
+ const members=[{id:'test',firstName:'Δοκιμαστικό',lastName:'Ονοματεπώνυμο',registry:'TEST01',phone:'+306900000000'}];
  const lodge='TEST LODGE — ΔΟΚΙΜΑΣΤΙΚΗ ΣΤΟΑ';
  const assignments=SaintPatrickOfficers.assign({},members,lodge,'Knight Commander','test',1);
+ SaintPatrickOfficerMessages.mount({button:document.querySelector('#messages'),getCouncil:()=>SaintPatrickOfficerMessages.council({members,lodgeOfficers:assignments},lodge,SaintPatrickOfficers,x=>x,x=>String(x).replace(/\D/g,'')),openWhatsapp:()=>{throw Error('Synthetic preview does not open real WhatsApp chats.');}});
  SaintPatrickOfficersDocument.mount({button:document.querySelector('#preview'),getModel:()=>SaintPatrickOfficersDocument.createModel({members,lodgeOfficers:assignments,settings:{}},lodge,SaintPatrickOfficers,x=>x),getImages:()=>({leftEmblem:'../assets/certificate-cross.svg',rightEmblem:'../assets/certificate-emblem.svg',watermark:'../assets/certificate-watermark.svg',seal:'../assets/order-crest.svg'}),loadPdfLibs:async()=>{if(!window.html2canvas||!window.jspdf)throw Error('PDF libraries unavailable');}});
 });
 </script></body></html>

@@ -1149,6 +1149,20 @@
       return row;
     });
     $("#officers-body").replaceChildren(...rows);
+    const cards = $("#lodge-action-cards");
+    cards.replaceChildren(...[...lodges.values()].map(name => {
+      const card = document.createElement("article");
+      card.className = "lodge-action-card";
+      const title = document.createElement("h3"); title.textContent = name;
+      const actions = document.createElement("div"); actions.className = "heading-actions";
+      for (const [action, label] of [["officers", "Officers / Αξιωματικοί"], ["pdf", "Generate PDF"], ["whatsapp", "WhatsApp officers"]]) {
+        const button = document.createElement("button"); button.type = "button";
+        button.className = action === "officers" ? "button primary" : "button";
+        button.textContent = label; button.dataset.lodgeAction = action; button.dataset.lodge = name;
+        actions.append(button);
+      }
+      card.append(title, actions); return card;
+    }));
   }
   SaintPatrickOfficersDocument.mount({
     button: $("#officers-document-button"),
@@ -1160,6 +1174,26 @@
     },
     getImages: () => Object.fromEntries(["leftEmblem", "rightEmblem", "watermark", "seal"].map(key => [key, imageFor(key, db.settings)])),
     loadPdfLibs,
+  });
+
+  SaintPatrickOfficerMessages.mount({
+    button: $("#officers-whatsapp-button"),
+    getCouncil: async () => {
+      await localSaveQueue;
+      if (!db) throw new Error("Open the register first.");
+      return SaintPatrickOfficerMessages.council(db, $("#officer-lodge").value, SaintPatrickOfficers,
+        value => window.SaintPatrickMembers.properName(value), whatsappNumber);
+    },
+    openWhatsapp: openBusinessWhatsapp,
+  });
+  $("#lodge-action-cards").addEventListener("click", event => {
+    const button = event.target.closest("[data-lodge-action]");
+    if (!button || !db) return;
+    $("#officer-lodge").value = button.dataset.lodge;
+    refreshLodgeOfficers();
+    if (button.dataset.lodgeAction === "pdf") $("#officers-document-button").click();
+    else if (button.dataset.lodgeAction === "whatsapp") $("#officers-whatsapp-button").click();
+    else $("#officer-lodge-title").scrollIntoView({ block: "start", behavior: "smooth" });
   });
 
   $("#officer-lodge").addEventListener("change", () => {
