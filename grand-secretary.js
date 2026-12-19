@@ -2041,12 +2041,8 @@
     if (panel) panel.hidden = true;
   }
   // 12001 and 12002 -> "12001till12002.pdf"; one member -> "12001.pdf".
-  function pdfFileName(members) {
-    const numbers = members.map((member) => String(member.registry || "").trim()).filter(Boolean)
-      .sort((a, b) => (Number(a) - Number(b)) || a.localeCompare(b));
-    if (!numbers.length) return "certificates.pdf";
-    const first = numbers[0], last = numbers[numbers.length - 1];
-    return `${first === last ? first : `${first}till${last}`}.pdf`.replace(/[^\w.-]/g, "");
+  function pdfFileName() {
+    return "Patrick Certificate.pdf";
   }
   // html2canvas does not draw object-fit, and it sizes SVG images without a set size
   // wrongly. So each image is first drawn here at its exact size and shape, and that
