@@ -1150,6 +1150,18 @@
     });
     $("#officers-body").replaceChildren(...rows);
   }
+  SaintPatrickOfficersDocument.mount({
+    button: $("#officers-document-button"),
+    getModel: async () => {
+      await localSaveQueue;
+      if (!db) throw new Error("Ανοίξτε πρώτα το μητρώο.");
+      return SaintPatrickOfficersDocument.createModel(db, $("#officer-lodge").value, SaintPatrickOfficers,
+        value => window.SaintPatrickMembers.properName(value));
+    },
+    getImages: () => Object.fromEntries(["leftEmblem", "rightEmblem", "watermark", "seal"].map(key => [key, imageFor(key, db.settings)])),
+    loadPdfLibs,
+  });
+
   $("#officer-lodge").addEventListener("change", () => {
     $("#officers-status").textContent = "";
     refreshLodgeOfficers();

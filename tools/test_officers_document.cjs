@@ -1,0 +1,27 @@
+const assert = require('node:assert/strict');
+const doc = require('../officers-document.js');
+const officers = require('../lodge-officers.js');
+const members = [{id:'test-one',firstName:'Test',lastName:'Officer',registry:'12001',lodge:'Test Lodge'}];
+let state = officers.assign({}, members, 'Test Lodge', 'Knight Commander', 'test-one', 1);
+state = officers.assign(state, members, 'Other Lodge', 'Sentinel', 'test-one', 2);
+const db = {members,lodgeOfficers:state,settings:{heading:'Grand Lodge <Title>'}};
+const model = doc.createModel(db,'Test Lodge',officers,x=>x,new Date('2026-12-19T23:30:00Z'));
+assert.equal(model.rows.length,8);
+assert.equal(model.rows[0].name,'Test Officer');
+assert.equal(model.rows[0].registry,'12001');
+assert.equal(model.rows[7].status,'vacant');
+assert.match(model.date,/20/); // Athens calendar date, even after midnight.
+const other = doc.createModel(db,'Other Lodge',officers,x=>x);
+assert.equal(other.rows[0].status,'vacant');
+assert.equal(other.rows[7].name,'Test Officer');
+const missing = doc.createModel({...db,members:[]},'Test Lodge',officers,x=>x);
+assert.equal(missing.rows[0].status,'missing');
+const html = doc.markup({...model,lodge:'<img src=x onerror=alert(1)>'},{leftEmblem:'javascript:alert(1)',seal:'https://other.invalid/tracking.png'},'https://example.test/');
+assert(!html.includes('<img src=x'));
+assert(!html.includes('src="javascript:'));
+assert(!html.includes('tracking.png'));
+assert(html.includes('Grand Lodge &lt;Title&gt;'));
+assert(html.includes('Δεν έχει οριστεί'));
+assert(!html.includes('Other Lodge'));
+assert(!/[\\/:*?"<>|]/.test(doc.fileName('Test / Lodge').replace(/\.pdf$/,'')));
+console.log('Officer documents: eight roles, Lodge isolation, registry numbers, missing members, Athens date and safe HTML passed.');
