@@ -528,9 +528,29 @@
       values.emailReceivedAt = String(raw.emailReceivedAt || "").slice(0, 40);
       values.registrationSource = "email";
     }
+    const normalName = value => String(value || "").trim().replace(/\s+/g, " ").toLocaleLowerCase();
+    if (raw?.kind === "nameCorrection") {
+      const previousName = normalName(raw.previousName);
+      if (!previousName || previousName.length > 320) return null;
+      const candidates = db.members.filter(entry => normalName(fullName(entry)) === previousName
+        || normalName(fullName(entry)) === normalName(fullName(values))
+        || (entry.previousNames || []).some(name => normalName(name) === previousName));
+      if (candidates.length > 1) return "conflict";
+      const names = [...new Set([...(candidates[0]?.previousNames || []), String(raw.previousName).trim()])];
+      if (candidates.length === 1) {
+        Object.assign(candidates[0], { firstName: values.firstName, lastName: values.lastName, previousNames: names, updatedAt: Date.now() });
+        return "updated";
+      }
+      values.previousNames = names;
+    }
     const name = fullName(values).toLocaleLowerCase();
-    const member = db.members.find((entry) => fullName(entry).toLocaleLowerCase() === name);
+    const member = db.members.find((entry) => fullName(entry).toLocaleLowerCase() === name || (entry.previousNames || []).some(previous => normalName(previous) === normalName(name)));
     if (member) {
+      // An older queued form must not undo an approved spelling correction.
+      if ((member.previousNames || []).some(previous => normalName(previous) === normalName(name))) {
+        values.firstName = member.firstName;
+        values.lastName = member.lastName;
+      }
       Object.assign(member, values, { viaForm: true, formReceivedAt: receivedAt });
       return "updated";
     }
